@@ -1,0 +1,36 @@
+# Full stack: docker compose up --build  ->  http://localhost:8080
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: wq
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-wq}
+      POSTGRES_DB: worldquest
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5432:5432"   # for local dev tools; not exposed outside the machine
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wq -d worldquest"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build: ./backend
+    environment:
+      WQ_DATABASE_URL: postgresql+asyncpg://wq:${POSTGRES_PASSWORD:-wq}@db:5432/worldquest
+      WQ_COOKIE_SECURE: ${WQ_COOKIE_SECURE:-false}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "${WQ_HTTP_PORT:-8080}:80"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
