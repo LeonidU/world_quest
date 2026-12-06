@@ -7,7 +7,8 @@ from httpx import AsyncClient
 from sqlalchemy import select
 
 from app.db import SessionLocal
-from app.game import llm_settings
+from app.game import llm_settings, prompts
+from app.game.engine import strip_speaker
 from app.llm.adapter import ChatMessage, parse_json_object
 from app.models import UserSettings
 from tests.test_auth import register
@@ -183,3 +184,17 @@ async def test_generate_character(client: AsyncClient, fake_llm: dict[str, Any])
 
 def test_parse_json_object_tolerates_fences() -> None:
     assert parse_json_object('Вот:\n```json\n{"a": 1}\n```') == {"a": 1}
+
+
+def test_strip_speaker_and_markup_in_prompts() -> None:
+    assert strip_speaker("Грета: *Кивает.* Да.", "Грета") == "*Кивает.* Да."
+    assert strip_speaker("**Старый Ян:** Ну?", "Старый Ян") == "Ну?"
+    assert strip_speaker("*Кивает.* Грета знает.", "Грета") == "*Кивает.* Грета знает."
+    world = {"title": "Т", "persona": {"name": "Ада"}}
+    plan = {"scene": "s"}
+    system, _ = prompts.narrator_messages(world, [], [], None, [], [], "*Сажусь.* Привет", plan, [])
+    assert prompts.OUTPUT_MARKUP in system and prompts.PLAYER_MARKUP in system
+    system, _ = prompts.director_messages(world, [], [], [], [], "x", False, 2)
+    assert prompts.PLAYER_MARKUP in system and "{" in system
+    system, _ = prompts.voice_messages(world, {"name": "Грета"}, [], "x", "s", "i")
+    assert prompts.OUTPUT_MARKUP in system

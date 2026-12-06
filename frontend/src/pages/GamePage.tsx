@@ -2,11 +2,9 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import { Link, useParams } from "react-router";
 import { useCampaign, useRestart, useSetCompanion, useTurn, useWorld, type TurnProgress } from "../game/hooks";
 import type { Backstage, Character, Message } from "../game/types";
+import { wrapAction } from "../game/markup";
+import { RichText as Paragraphs } from "../game/RichText";
 import { AppShell, Panel } from "../ui";
-
-function Paragraphs({ text }: { text: string }) {
-  return text.split(/\n{2,}/).map((p, i) => <p key={i}>{p}</p>);
-}
 
 function NarratorMessage({ message }: { message: Message }) {
   return (
@@ -30,7 +28,7 @@ function BackstageNotes({ meta }: { meta: Backstage }) {
         <em>Бросок встречи:</em> {meta.encounterRolled ? "выпала встреча" : "без встречи"}
       </p>
       {(meta.voices ?? []).map((v, i) => (
-        <p key={i}><em>{v.name}:</em> {v.text}</p>
+        <div key={i} className="voice"><em>{v.name}:</em> <Paragraphs text={v.text} /></div>
       ))}
       {d.error && <p className="error">Режиссёр: {d.error}</p>}
       {d.new_npc_error && <p className="error">Генератор карточек: {d.new_npc_error}</p>}
@@ -69,6 +67,7 @@ export function GamePage() {
   const [action, setAction] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const messages = campaign.data?.messages ?? [];
   const lastId = messages.at(-1)?.id;
@@ -109,8 +108,21 @@ export function GamePage() {
       if (!c) setAction(text); // give the action back so it can be resent
     });
   };
+  const markAction = () => {
+    const el = inputRef.current;
+    if (!el) return;
+    const next = wrapAction(action, el.selectionStart, el.selectionEnd);
+    setAction(next.value);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(next.caret, next.caret);
+    });
+  };
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "i") {
+      e.preventDefault();
+      markAction();
+    } else if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       onSubmit();
     }
@@ -159,16 +171,26 @@ export function GamePage() {
 
           <form className="turn" onSubmit={onSubmit}>
             <textarea
+              ref={inputRef}
               rows={3}
               value={action}
               onChange={(e) => setAction(e.target.value)}
               onKeyDown={onKeyDown}
-              placeholder="Что ты делаешь? Enter отправит, Shift+Enter перенесёт строку"
+              placeholder="*Что ты делаешь*, а без звёздочек то, что говоришь вслух. Enter отправит, Shift+Enter перенесёт строку"
               aria-label="Твой ход"
               disabled={busy}
             />
             <div className="turn-actions">
               <button type="submit" disabled={busy || !action.trim()}>Действовать</button>
+              <button
+                type="button"
+                className="ghost"
+                disabled={busy}
+                onClick={markAction}
+                title="Обернуть выделенное в *звёздочки*: это действие, а не речь (Ctrl+I)"
+              >
+                *Действие*
+              </button>
               <button
                 type="button"
                 className="ghost"
