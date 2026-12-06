@@ -550,6 +550,24 @@ legend {
 .msg.pending { color: var(--c-ash); animation: flicker 1.6s ease-in-out infinite; }
 @keyframes flicker { 50% { opacity: 0.45; } }
 
+/* Behind the scenes of a narrator answer: director plan and NPC lines, for tuning prompts. */
+.backstage {
+  clear: both;
+  margin-top: 10px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--c-mortar);
+  font-family: var(--font-body);
+  font-size: 0.9rem;
+  color: var(--c-vellum-dim);
+}
+.backstage summary { cursor: pointer; color: var(--c-ash); font-style: italic; }
+.backstage summary:hover { color: var(--c-gold); }
+.backstage p { margin: 6px 0; text-indent: 0; }
+.manuscript .backstage p::first-letter {
+  float: none; font: inherit; padding: 0; margin: 0; color: inherit; text-shadow: none;
+}
+.backstage em { color: var(--c-gold); font-style: normal; }
+
 .turn { margin-top: 18px; }
 .turn-actions { display: flex; flex-direction: column; gap: 8px; }
 .turn-actions button { white-space: nowrap; }

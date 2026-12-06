@@ -1,7 +1,6 @@
 /**
- * Domain types for the screens that still run on stubs.
- * When the backend grows these endpoints, replace them with types
- * generated from openapi.json (see src/api/schema.d.ts).
+ * Domain types of the game screens. They mirror the backend schemas
+ * (see src/api/schema.d.ts, generated from openapi.json) in a friendlier shape.
  */
 
 export type Persona = {
@@ -45,11 +44,28 @@ export type World = {
 
 export type WorldDraft = Omit<World, "id" | "createdAt">;
 
+/** What happened behind the scenes of one narrator answer; shown for debugging. */
+export type Backstage = {
+  director?: {
+    scene?: string;
+    present?: string[];
+    speakers?: { name?: string; intent?: string }[];
+    new_npc?: { concept?: string; role?: string } | null;
+    hook?: string;
+    error?: string;
+    new_npc_error?: string;
+  };
+  voices?: { name: string; text: string }[];
+  encounterRolled?: boolean;
+  newcomerId?: string | null;
+};
+
 export type Message = {
   id: string;
   role: "narrator" | "player" | "system";
   text: string;
   createdAt: string;
+  meta?: Backstage | null;
 };
 
 /** One playthrough of a world. */
@@ -75,7 +91,9 @@ export type Provider = {
 
 export type ProviderInput = Omit<Provider, "apiKeyHint"> & { apiKey?: string };
 
-export const ROLE_KEYS = ["narrator", "persona", "companions", "npc_cards"] as const;
+export type ConnectionCheck = { ok: boolean; message: string; models: string[] };
+
+export const ROLE_KEYS = ["director", "narrator", "npc_voice", "npc_cards"] as const;
 export type RoleKey = (typeof ROLE_KEYS)[number];
 
 export type RoleBinding = {

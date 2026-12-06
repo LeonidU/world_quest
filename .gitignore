@@ -20,3 +20,6 @@ dist/
 .idea/
 .vscode/
 .DS_Store
+
+# Backend runtime data (generated encryption key)
+backend/data/

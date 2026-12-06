@@ -1,9 +1,9 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router";
-import { newId } from "../mock/api";
-import { useCreateWorld, useGenerateCharacter } from "../mock/hooks";
-import type { Character, LoreEntry, Persona, WorldDraft } from "../mock/types";
-import { AppShell, Ornament, Panel, StubNote } from "../ui";
+import { newId } from "../game/api";
+import { useCreateWorld, useGenerateCharacter } from "../game/hooks";
+import type { Character, LoreEntry, Persona, WorldDraft } from "../game/types";
+import { AppShell, Ornament, Panel } from "../ui";
 
 const STEPS = [
   { key: "persona", title: "Странник", hint: "Кем ты будешь в этом мире" },
@@ -73,7 +73,6 @@ export function WorldCreatePage() {
         <h1>Новый мир</h1>
       </div>
       <Ornament glyph="✠" />
-      <StubNote>Заглушка: мир сохранится только в этом браузере, LLM не вызывается.</StubNote>
 
       <ol className="steps" role="tablist" aria-label="Части мира">
         {STEPS.map((s, i) => (
@@ -144,7 +143,7 @@ export function WorldCreatePage() {
                 истории. Спутников может и не быть.
               </p>
               {errors.companions && <p className="error" role="alert">{errors.companions}</p>}
-              <CompanionsEditor items={companions} onChange={setCompanions} />
+              <CompanionsEditor items={companions} onChange={setCompanions} world={{ title, tone, description, persona: persona.name }} />
             </fieldset>
           )}
         </Panel>
@@ -163,6 +162,7 @@ export function WorldCreatePage() {
             {create.isPending ? "Записываем…" : "Создать мир"}
           </button>
         </div>
+        {create.isError && <p className="error" role="alert">Не удалось сохранить мир: {create.error.message}</p>}
         {Object.keys(errors).length > 0 && (
           <p className="error" role="alert">Не всё заполнено: проверь отмеченные поля.</p>
         )}
@@ -225,7 +225,10 @@ function LorebookEditor({ entries, onChange }: { entries: LoreEntry[]; onChange:
   );
 }
 
-function CompanionsEditor({ items, onChange }: { items: Character[]; onChange: (c: Character[]) => void }) {
+type WorldContext = { title: string; tone: string; description: string; persona: string };
+
+function CompanionsEditor(props: { items: Character[]; onChange: (c: Character[]) => void; world: WorldContext }) {
+  const { items, onChange, world } = props;
   const [hint, setHint] = useState("");
   const generate = useGenerateCharacter();
   const update = (id: string, patch: Partial<Character>) =>
@@ -279,11 +282,23 @@ function CompanionsEditor({ items, onChange }: { items: Character[]; onChange: (
         <button
           type="button"
           disabled={generate.isPending}
-          onClick={() => generate.mutate(hint, { onSuccess: (c) => { onChange([...items, c]); setHint(""); } })}
+          onClick={() =>
+            generate.mutate(
+              {
+                hint,
+                worldTitle: world.title,
+                worldTone: world.tone,
+                worldDescription: world.description,
+                existingNames: [...items.map((c) => c.name), world.persona].filter(Boolean),
+              },
+              { onSuccess: (c) => { onChange([...items, c]); setHint(""); } },
+            )
+          }
         >
           {generate.isPending ? "Пишем карточку…" : "Сгенерировать"}
         </button>
       </div>
+      {generate.isError && <p className="error" role="alert">{generate.error.message}</p>}
     </div>
   );
 }

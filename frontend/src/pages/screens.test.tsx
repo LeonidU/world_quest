@@ -18,12 +18,112 @@ function renderApp(path: string) {
   );
 }
 
+/* ---------- A tiny in-memory backend behind the fetch stub ---------- */
+
+const WORLD = {
+  id: "w1",
+  title: "Обитель Святого Мавра",
+  tone: "Готический детектив",
+  description: "Горный монастырь.",
+  opening: "Колокол отзвонил к повечерию.",
+  lorebook: [],
+  persona: { name: "Мартин", summary: "Клирик.", appearance: "", backstory: "" },
+  companions: [
+    { id: "c1", name: "Брат Амвросий", role: "Хранитель", description: "", personality: "", origin: "initial" },
+    { id: "c2", name: "Ильза", role: "Травница", description: "", personality: "", origin: "initial" },
+  ],
+  createdAt: "2026-12-06T12:00:00Z",
+};
+
+type Json = Record<string, unknown>;
+let db: { worlds: Json[]; campaign: Json; settings: Json; lastSettingsBody: string };
+
+function freshDb() {
+  return {
+    worlds: [structuredClone(WORLD) as Json],
+    campaign: {
+      worldId: "w1",
+      messages: [{ id: "m1", role: "narrator", text: WORLD.opening, createdAt: "", meta: null }],
+      companions: structuredClone(WORLD.companions),
+      encountered: [],
+    } as Json,
+    settings: {
+      providers: [],
+      roles: Object.fromEntries(
+        ["director", "narrator", "npc_voice", "npc_cards"].map((k) => [k, { providerId: null, model: "", temperature: 0.8 }]),
+      ),
+    } as Json,
+    lastSettingsBody: "",
+  };
+}
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+async function fakeServer(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const req = input instanceof Request ? input : new Request(new URL(String(input), "http://localhost"), init);
+  const path = new URL(req.url).pathname;
+  const body = req.method === "GET" ? null : await req.text();
+  const key = `${req.method} ${path}`;
+  const campaign = db.campaign as { messages: Json[]; companions: Json[]; encountered: Json[] };
+
+  if (key === "GET /api/auth/me") return json(USER);
+  if (key === "GET /api/worlds") return json(db.worlds);
+  if (key === "POST /api/worlds") {
+    const w = { ...JSON.parse(body!), id: "w2", createdAt: "" };
+    db.worlds.unshift(w);
+    return json(w, 201);
+  }
+  if (key === "GET /api/worlds/w1" || key === "GET /api/worlds/w2") return json(db.worlds.find((w) => path.endsWith(String(w.id))));
+  if (key === "GET /api/worlds/w2/campaign")
+    return json({ worldId: "w2", messages: [], companions: (db.worlds[0] as Json).companions, encountered: [] });
+  if (key === "GET /api/worlds/w1/campaign") return json(db.campaign);
+  if (key === "POST /api/worlds/w1/campaign/turn") {
+    const { action } = JSON.parse(body!);
+    campaign.messages.push({ id: "p", role: "player", text: action, createdAt: "" });
+    campaign.messages.push({
+      id: "n",
+      role: "narrator",
+      text: "Свеча гаснет.",
+      createdAt: "",
+      meta: { director: { scene: "Темнеет" }, voices: [], encounterRolled: false },
+    });
+    const sse = [
+      ["status", { text: "Режиссёр обдумывает сцену…" }],
+      ["delta", { text: "Свеча " }],
+      ["delta", { text: "гаснет." }],
+      ["done", db.campaign],
+    ]
+      .map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`)
+      .join("");
+    return new Response(sse, { headers: { "Content-Type": "text/event-stream" } });
+  }
+  if (key === "POST /api/worlds/w1/campaign/companions") {
+    const { characterId, join } = JSON.parse(body!);
+    const c = campaign.companions.find((x) => x.id === characterId)!;
+    if (!join) {
+      campaign.companions = campaign.companions.filter((x) => x !== c);
+      campaign.encountered.push(c);
+      campaign.messages.push({ id: "s", role: "system", text: `${c.name} покидает отряд.`, createdAt: "" });
+    }
+    return json(db.campaign);
+  }
+  if (key === "GET /api/settings") return json(db.settings);
+  if (key === "PUT /api/settings") {
+    db.lastSettingsBody = body!;
+    const input = JSON.parse(body!) as { providers: Json[]; roles: Json };
+    db.settings = {
+      providers: input.providers.map(({ apiKey, ...p }) => ({ ...p, apiKeyHint: apiKey ? `…${String(apiKey).slice(-4)}` : null })),
+      roles: input.roles,
+    };
+    return json(db.settings);
+  }
+  return json({ detail: `Not mocked: ${key}` }, 404);
+}
+
 beforeEach(() => {
-  localStorage.clear();
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => new Response(JSON.stringify(USER), { status: 200, headers: { "Content-Type": "application/json" } })),
-  );
+  db = freshDb();
+  vi.stubGlobal("fetch", vi.fn(fakeServer));
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -60,17 +160,19 @@ describe("world creation", () => {
 
 describe("game", () => {
   it("shows the player's action and the narrator's answer", async () => {
-    renderApp("/worlds/sample-st-maur/play");
+    renderApp("/worlds/w1/play");
     const user = userEvent.setup();
     const input = await screen.findByLabelText("Твой ход");
     await user.type(input, "Я закрываю дверь");
     await user.click(screen.getByRole("button", { name: "Действовать" }));
-    expect(await screen.findByText("Я закрываю дверь")).toBeInTheDocument();
+    expect(await screen.findByText("Свеча гаснет.")).toBeInTheDocument();
+    expect(screen.getByText("Я закрываю дверь")).toBeInTheDocument();
     expect(document.querySelectorAll(".msg.narrator")).toHaveLength(2);
+    expect(screen.getByText("За кулисами")).toBeInTheDocument();
   });
 
   it("opens a character card and lets the companion leave", async () => {
-    renderApp("/worlds/sample-st-maur/play");
+    renderApp("/worlds/w1/play");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: /Ильза/ }));
     const card = document.querySelector(".character-card") as HTMLElement;
@@ -80,16 +182,20 @@ describe("game", () => {
 });
 
 describe("settings", () => {
-  it("binds a provider to a role and keeps only a hint of the key", async () => {
+  it("adds DeepSeek, binds it to roles and shows only a hint of the key", async () => {
     renderApp("/settings");
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "+ Anthropic" }));
+    await user.click(await screen.findByRole("button", { name: "+ DeepSeek" }));
     await user.type(screen.getByLabelText("Ключ API провайдера 1"), "sk-secret-1234");
-    await user.selectOptions(screen.getByLabelText("Провайдер: Генератор карточек NPC"), "Anthropic");
+    await user.selectOptions(screen.getByLabelText("Провайдер: Генератор карточек NPC"), "DeepSeek");
     await user.click(screen.getByRole("button", { name: "Сохранить" }));
 
     expect(await screen.findByText("Сохранено")).toBeInTheDocument();
     expect(screen.getByLabelText("Ключ API провайдера 1")).toHaveAttribute("placeholder", "сохранён, …1234");
+    // The first provider is bound to the narrator with DeepSeek's default model.
+    const sent = JSON.parse(db.lastSettingsBody);
+    expect(sent.roles.narrator.model).toBe("deepseek-flash");
+    expect(sent.roles.npc_cards.providerId).toBe(sent.providers[0].id);
     expect(JSON.stringify({ ...localStorage })).not.toContain("sk-secret");
   });
 });

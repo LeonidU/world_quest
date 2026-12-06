@@ -1,43 +1,60 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link, useParams } from "react-router";
-import { useCampaign, useRegenerate, useRestart, useSendTurn, useSetCompanion, useWorld } from "../mock/hooks";
-import type { Character, Message } from "../mock/types";
-import { AppShell, Panel, StubNote } from "../ui";
-
-const ANIMATE = import.meta.env.MODE !== "test";
-
-/**
- * Reveals text gradually, the way a streamed LLM answer will arrive.
- * The caller remounts the component (via `key`) to restart the animation.
- */
-function useTypewriter(text: string, active: boolean) {
-  const [shown, setShown] = useState(active ? 0 : text.length);
-  useEffect(() => {
-    if (!active) return;
-    const timer = setInterval(() => {
-      setShown((n) => {
-        if (n >= text.length) {
-          clearInterval(timer);
-          return n;
-        }
-        return n + 3;
-      });
-    }, 16);
-    return () => clearInterval(timer);
-  }, [text, active]);
-  return text.slice(0, shown);
-}
+import { useCampaign, useRestart, useSetCompanion, useTurn, useWorld, type TurnProgress } from "../game/hooks";
+import type { Backstage, Character, Message } from "../game/types";
+import { AppShell, Panel } from "../ui";
 
 function Paragraphs({ text }: { text: string }) {
   return text.split(/\n{2,}/).map((p, i) => <p key={i}>{p}</p>);
 }
 
-function NarratorMessage({ message, animate }: { message: Message; animate: boolean }) {
-  const text = useTypewriter(message.text, animate);
+function NarratorMessage({ message }: { message: Message }) {
   return (
     <div className="msg narrator manuscript">
-      <Paragraphs text={text} />
+      <Paragraphs text={message.text} />
+      {message.meta && <BackstageNotes meta={message.meta} />}
     </div>
+  );
+}
+
+/** What the director planned and what the NPCs said, folded away. Useful while tuning prompts. */
+function BackstageNotes({ meta }: { meta: Backstage }) {
+  const d = meta.director ?? {};
+  return (
+    <details className="backstage">
+      <summary>За кулисами</summary>
+      {d.scene && <p><em>Режиссёр:</em> {d.scene}</p>}
+      {d.hook && <p><em>Зацепка:</em> {d.hook}</p>}
+      {d.new_npc?.concept && <p><em>Новый персонаж:</em> {d.new_npc.concept}</p>}
+      <p>
+        <em>Бросок встречи:</em> {meta.encounterRolled ? "выпала встреча" : "без встречи"}
+      </p>
+      {(meta.voices ?? []).map((v, i) => (
+        <p key={i}><em>{v.name}:</em> {v.text}</p>
+      ))}
+      {d.error && <p className="error">Режиссёр: {d.error}</p>}
+      {d.new_npc_error && <p className="error">Генератор карточек: {d.new_npc_error}</p>}
+    </details>
+  );
+}
+
+/** The turn being written right now: player's action, then narration as it streams in. */
+function LiveTurn({ progress, personaName }: { progress: TurnProgress; personaName: string }) {
+  return (
+    <>
+      {progress.action !== null && (
+        <div className="msg player">
+          <span className="who">{personaName}</span>
+          <Paragraphs text={progress.action} />
+        </div>
+      )}
+      {progress.text && (
+        <div className="msg narrator manuscript">
+          <Paragraphs text={progress.text} />
+        </div>
+      )}
+      <p className="msg pending">{progress.status}</p>
+    </>
   );
 }
 
@@ -45,21 +62,20 @@ export function GamePage() {
   const { worldId = "" } = useParams();
   const world = useWorld(worldId);
   const campaign = useCampaign(worldId);
-  const send = useSendTurn(worldId);
-  const regenerate = useRegenerate(worldId);
+  const turn = useTurn(worldId);
   const restart = useRestart(worldId);
   const setCompanion = useSetCompanion(worldId);
 
   const [action, setAction] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
-  const [freshId, setFreshId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
   const messages = campaign.data?.messages ?? [];
   const lastId = messages.at(-1)?.id;
+  const streamed = turn.progress?.text.length ?? 0;
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ behavior: "smooth", block: "end" });
-  }, [lastId]);
+  }, [lastId, streamed, turn.busy]);
 
   if (world.isError) {
     return (
@@ -75,19 +91,23 @@ export function GamePage() {
     return <AppShell><p className="muted">Раскрываем летопись…</p></AppShell>;
   }
 
-  const busy = send.isPending || regenerate.isPending;
-  const { companions, encountered } = campaign.data;
+  const busy = turn.busy;
+  const { companions } = campaign.data;
+  const encountered = [...campaign.data.encountered, ...(turn.progress?.newcomers ?? [])];
   const all = [...companions, ...encountered];
   const open = all.find((c) => c.id === openId) ?? null;
-  const canRegenerate = messages.at(-1)?.role === "narrator" && messages.length > 1;
-
-  const markFresh = (c: { messages: Message[] }) => ANIMATE && setFreshId(c.messages.at(-1)?.id ?? null);
+  const canRegenerate = messages.at(-1)?.role === "narrator" && messages.at(-2)?.role === "player";
+  // While an answer is being rewritten, hide the old one.
+  const shown = turn.progress?.action === null ? messages.slice(0, -1) : messages;
 
   const onSubmit = (e?: FormEvent) => {
     e?.preventDefault();
     const text = action.trim();
     if (!text || busy) return;
-    send.mutate(text, { onSuccess: (c) => { setAction(""); markFresh(c); } });
+    setAction("");
+    void turn.run(text).then((c) => {
+      if (!c) setAction(text); // give the action back so it can be resent
+    });
   };
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -116,15 +136,14 @@ export function GamePage() {
           Начать заново
         </button>
       </div>
-      <StubNote>Заглушка: рассказчик отвечает заготовками, иногда приводя нового NPC.</StubNote>
 
       <div className="game">
         <Panel className="story">
           <div className="log" aria-live="polite">
-            {messages.length === 0 && <p className="muted">Летопись пуста. Сделай первый шаг.</p>}
-            {messages.map((m) =>
+            {shown.length === 0 && !busy && <p className="muted">Летопись пуста. Сделай первый шаг.</p>}
+            {shown.map((m) =>
               m.role === "narrator" ? (
-                <NarratorMessage key={m.id === freshId ? `${m.id}-fresh` : m.id} message={m} animate={m.id === freshId} />
+                <NarratorMessage key={m.id} message={m} />
               ) : m.role === "player" ? (
                 <div key={m.id} className="msg player">
                   <span className="who">{world.data.persona.name}</span>
@@ -134,7 +153,7 @@ export function GamePage() {
                 <p key={m.id} className="msg system">{m.text}</p>
               ),
             )}
-            {busy && <p className="msg pending">Перо скрипит по пергаменту…</p>}
+            {turn.progress && <LiveTurn progress={turn.progress} personaName={world.data.persona.name} />}
             <div ref={endRef} />
           </div>
 
@@ -154,15 +173,15 @@ export function GamePage() {
                 type="button"
                 className="ghost"
                 disabled={busy || !canRegenerate}
-                onClick={() => regenerate.mutate(undefined, { onSuccess: markFresh })}
+                onClick={() => void turn.run(null)}
                 title="Переписать последний ответ рассказчика"
               >
                 Переписать
               </button>
             </div>
           </form>
-          {(send.isError || regenerate.isError) && (
-            <p className="error" role="alert">Рассказчик молчит. Попробуй ещё раз.</p>
+          {turn.error && (
+            <p className="error" role="alert">Рассказчик молчит: {turn.error}</p>
           )}
         </Panel>
 
@@ -259,7 +278,7 @@ function CharacterCard(props: {
         <button type="button" className="ghost" disabled={props.busy} onClick={() => props.onToggleCompanion(!props.isCompanion)}>
           {props.isCompanion ? "Отпустить" : "Позвать с собой"}
         </button>
-        <button type="button" className="ghost" disabled title="Появится вместе с бэкендом">
+        <button type="button" className="ghost" disabled title="Появится в следующей версии">
           Править карточку
         </button>
       </div>

@@ -1,6 +1,6 @@
 import { Link } from "react-router";
-import { useDeleteWorld, useWorlds } from "../mock/hooks";
-import { AppShell, Ornament, Panel, StubNote } from "../ui";
+import { useDeleteWorld, useWorlds } from "../game/hooks";
+import { AppShell, Ornament, Panel } from "../ui";
 
 export function HomePage() {
   const { data: worlds, isPending } = useWorlds();
@@ -14,7 +14,6 @@ export function HomePage() {
         <Link to="/worlds/new" className="btn">Создать мир</Link>
       </div>
       <Ornament glyph="❦" />
-      <StubNote>Миры пока хранятся только в этом браузере: сервер для них ещё не готов.</StubNote>
 
       {isPending && <p className="muted">Отпираем библиотеку…</p>}
 

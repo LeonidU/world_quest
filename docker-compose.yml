@@ -21,6 +21,10 @@ services:
     environment:
       WQ_DATABASE_URL: postgresql+asyncpg://wq:${POSTGRES_PASSWORD:-wq}@db:5432/worldquest
       WQ_COOKIE_SECURE: ${WQ_COOKIE_SECURE:-false}
+      # Key for encrypting LLM API keys. Empty: generated on first start and kept in the backend-data volume.
+      WQ_SECRET_KEY: ${WQ_SECRET_KEY:-}
+    volumes:
+      - backend-data:/app/data
     depends_on:
       db:
         condition: service_healthy
@@ -34,3 +38,4 @@ services:
 
 volumes:
   pgdata:
+  backend-data:

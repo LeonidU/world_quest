@@ -15,7 +15,8 @@ RUN uv sync --frozen --no-dev --no-install-project
 
 COPY . .
 
-RUN useradd --system --uid 10001 app
+RUN useradd --system --uid 10001 app \
+    && mkdir -p /app/data && chown app /app/data   # generated encryption key lives here
 USER app
 
 EXPOSE 8000

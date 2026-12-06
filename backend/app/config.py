@@ -22,6 +22,18 @@ class Settings(BaseSettings):
     # Frontend dev server origin(s) allowed by CORS; empty in production (same origin via nginx)
     cors_origins: list[str] = []
 
+    # Key for encrypting users' LLM API keys (AES-256-GCM), base64 of 32 bytes.
+    # If empty, a key is generated once and kept in secret_key_file.
+    secret_key: str = ""
+    secret_key_file: str = "data/secret.key"  # noqa: S105 (a path, not a secret)
+
+    # NPC encounters are decided by code, not by the LLM.
+    encounter_chance: float = 0.3  # chance per player turn once the cooldown has passed
+    encounter_cooldown_turns: int = 3  # turns between two random encounters
+    max_npc_speakers: int = 2  # NPC voices generated per turn
+    history_messages: int = 30  # recent messages the LLM roles see
+    llm_timeout_seconds: float = 120.0
+
 
 @lru_cache
 def get_settings() -> Settings:

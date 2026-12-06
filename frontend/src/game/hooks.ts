@@ -1,0 +1,119 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useRef, useState } from "react";
+import * as server from "./api";
+import type { Campaign, Character, SettingsInput, WorldDraft } from "./types";
+
+const keys = {
+  worlds: ["worlds"] as const,
+  world: (id: string) => ["worlds", id] as const,
+  campaign: (id: string) => ["campaign", id] as const,
+  settings: ["settings"] as const,
+};
+
+export const useWorlds = () => useQuery({ queryKey: keys.worlds, queryFn: server.listWorlds });
+
+export const useWorld = (id: string) =>
+  useQuery({ queryKey: keys.world(id), queryFn: () => server.getWorld(id), retry: false });
+
+export function useCreateWorld() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (draft: WorldDraft) => server.createWorld(draft),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.worlds }),
+  });
+}
+
+export function useDeleteWorld() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => server.deleteWorld(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.worlds }),
+  });
+}
+
+export const useCampaign = (worldId: string) =>
+  useQuery({ queryKey: keys.campaign(worldId), queryFn: () => server.getCampaign(worldId), retry: false });
+
+function useCampaignMutation<A>(worldId: string, fn: (arg: A) => Promise<Campaign>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (campaign) => qc.setQueryData(keys.campaign(worldId), campaign),
+  });
+}
+
+export function useRestart(worldId: string) {
+  return useCampaignMutation(worldId, () => server.restartCampaign(worldId));
+}
+
+export function useSetCompanion(worldId: string) {
+  return useCampaignMutation(worldId, ({ id, join }: { id: string; join: boolean }) =>
+    server.setCompanion(worldId, id, join),
+  );
+}
+
+/** Live state of a turn while the server streams it. */
+export type TurnProgress = {
+  /** The player's action, or null when the last answer is being rewritten. */
+  action: string | null;
+  status: string;
+  text: string;
+  newcomers: Character[];
+};
+
+/** Plays a turn over SSE, exposing the narration as it arrives. */
+export function useTurn(worldId: string) {
+  const qc = useQueryClient();
+  const [progress, setProgress] = useState<TurnProgress | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const abort = useRef<AbortController | null>(null);
+
+  const run = useCallback(
+    async (action: string | null): Promise<Campaign | null> => {
+      abort.current?.abort();
+      const ctrl = new AbortController();
+      abort.current = ctrl;
+      setError(null);
+      setProgress({ action, status: "Отправляем…", text: "", newcomers: [] });
+      try {
+        const campaign = await server.streamTurn(
+          worldId,
+          action,
+          (e) =>
+            setProgress((p) => {
+              if (!p) return p;
+              if (e.kind === "status") return { ...p, status: e.text };
+              if (e.kind === "delta") return { ...p, text: p.text + e.text };
+              return { ...p, newcomers: [...p.newcomers, e.character] };
+            }),
+          ctrl.signal,
+        );
+        qc.setQueryData(keys.campaign(worldId), campaign);
+        return campaign;
+      } catch (e) {
+        if (!ctrl.signal.aborted) setError(e instanceof Error ? e.message : String(e));
+        return null;
+      } finally {
+        if (abort.current === ctrl) {
+          abort.current = null;
+          setProgress(null);
+        }
+      }
+    },
+    [qc, worldId],
+  );
+
+  return { run, progress, error, busy: progress !== null };
+}
+
+export const useGenerateCharacter = () => useMutation({ mutationFn: server.generateCharacter });
+
+export const useSettings = () => useQuery({ queryKey: keys.settings, queryFn: server.getSettings });
+
+export function useSaveSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: SettingsInput) => server.saveSettings(input),
+    onSuccess: (settings) => qc.setQueryData(keys.settings, settings),
+  });
+}
