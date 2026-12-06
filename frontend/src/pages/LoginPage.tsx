@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useLogin } from "../auth/useAuth";
+import { Brand, Ornament, Panel } from "../ui";
 
 export function LoginPage() {
   const [login, setLogin] = useState("");
@@ -16,32 +17,38 @@ export function LoginPage() {
   };
 
   return (
-    <main className="auth-card">
-      <h1>World Quest</h1>
-      <h2>Вход</h2>
-      <form onSubmit={onSubmit}>
-        <label>
-          Имя пользователя или email
-          <input value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="username" required />
-        </label>
-        <label>
-          Пароль
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-            required
-          />
-        </label>
-        {mutation.isError && <p className="error" role="alert">{mutation.error.message}</p>}
-        <button type="submit" disabled={mutation.isPending}>
-          {mutation.isPending ? "Входим…" : "Войти"}
-        </button>
-      </form>
-      <p className="muted">
-        Нет аккаунта? <Link to="/register">Зарегистрироваться</Link>
-      </p>
+    <main className="auth-page">
+      <Panel arched className="auth-card">
+        <header>
+          <h1><Brand size="lg" /></h1>
+          <h2>Вход</h2>
+        </header>
+        <Ornament />
+        <form onSubmit={onSubmit}>
+          <label>
+            Имя пользователя или email
+            <input value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="username" required />
+          </label>
+          <label>
+            Пароль
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+              required
+            />
+          </label>
+          {mutation.isError && <p className="error" role="alert">{mutation.error.message}</p>}
+          <button type="submit" disabled={mutation.isPending}>
+            {mutation.isPending ? "Входим…" : "Войти"}
+          </button>
+        </form>
+        <p className="muted switch">
+          Нет аккаунта? <Link to="/register">Зарегистрироваться</Link>
+        </p>
+      </Panel>
+      <p className="motto">Что записано во тьме, прочтётся при свече.</p>
     </main>
   );
 }

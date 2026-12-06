@@ -1,4 +1,5 @@
 import { useCurrentUser, useLogout } from "../auth/useAuth";
+import { Brand, Ornament, Panel } from "../ui";
 
 export function HomePage() {
   const { data: user } = useCurrentUser();
@@ -7,16 +8,33 @@ export function HomePage() {
   return (
     <div className="app">
       <header className="topbar">
-        <strong>World Quest</strong>
+        <Brand />
         <span className="spacer" />
-        <span className="muted">{user?.username}</span>
-        <button className="link" onClick={() => logout.mutate()} disabled={logout.isPending}>
+        <span className="user">{user?.username}</span>
+        <button className="ghost" onClick={() => logout.mutate()} disabled={logout.isPending}>
           Выйти
         </button>
       </header>
       <main className="content">
-        <h1>Мои миры</h1>
-        <p className="muted">Здесь появятся миры и кампании. Создание мира — следующий этап.</p>
+        <div className="page-head">
+          <h1>Мои миры</h1>
+        </div>
+        <Ornament glyph="❦" />
+        <Panel className="empty-state">
+          <div className="manuscript">
+            <p>
+              Полки библиотеки пока пусты. Здесь, под сводами, будут храниться твои миры: их летописи, их
+              обитатели и тайны, которые они не спешат открывать. Каждый мир начинается с трёх вещей:
+              того, кто странствует, земли, по которой он идёт, и спутников, что идут рядом.
+            </p>
+          </div>
+          <p className="muted note">Создание мира появится на следующем этапе.</p>
+          <div className="actions">
+            <button disabled title="Появится на следующем этапе">
+              Начать летопись
+            </button>
+          </div>
+        </Panel>
       </main>
     </div>
   );
