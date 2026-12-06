@@ -121,6 +121,12 @@ export const testProvider = (provider: ProviderInput) =>
 
 export const PROVIDER_PRESETS: Record<string, { label: string; kind: ProviderKind; baseUrl: string; model?: string }> = {
   deepseek: { label: "DeepSeek", kind: "openai-compatible", baseUrl: "https://api.deepseek.com", model: "deepseek-flash" },
+  openrouter: {
+    label: "OpenRouter",
+    kind: "openai-compatible",
+    baseUrl: "https://openrouter.ai/api/v1",
+    model: "qwen/qwen4-35b-a3b",
+  },
   openai: { label: "OpenAI-совместимый", kind: "openai-compatible", baseUrl: "https://api.openai.com/v1" },
   anthropic: { label: "Anthropic", kind: "anthropic", baseUrl: "https://api.anthropic.com" },
 };

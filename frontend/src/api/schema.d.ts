@@ -332,6 +332,11 @@ export interface components {
             message: string;
             /** Models */
             models: string[];
+            /**
+             * Baseurl
+             * @default
+             */
+            baseUrl: string;
         };
         /** GenerateCharacterRequest */
         GenerateCharacterRequest: {

@@ -133,3 +133,5 @@ class ConnectionCheck(CamelModel):
     ok: bool
     message: str
     models: list[str]
+    # The address after normalisation, so the form can show what will actually be used.
+    base_url: str = ""

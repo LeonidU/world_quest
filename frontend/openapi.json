@@ -778,6 +778,11 @@
             },
             "type": "array",
             "title": "Models"
+          },
+          "baseUrl": {
+            "type": "string",
+            "title": "Baseurl",
+            "default": ""
           }
         },
         "type": "object",

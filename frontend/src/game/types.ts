@@ -91,7 +91,8 @@ export type Provider = {
 
 export type ProviderInput = Omit<Provider, "apiKeyHint"> & { apiKey?: string };
 
-export type ConnectionCheck = { ok: boolean; message: string; models: string[] };
+/** baseUrl is the address as the server will use it (a pasted /chat/completions is cut off). */
+export type ConnectionCheck = { ok: boolean; message: string; models: string[]; baseUrl?: string };
 
 export const ROLE_KEYS = ["director", "narrator", "npc_voice", "npc_cards"] as const;
 export type RoleKey = (typeof ROLE_KEYS)[number];
