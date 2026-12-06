@@ -37,6 +37,13 @@ jobs:
         run: |
           uv run python -m scripts.export_openapi /tmp/openapi.json
           diff -u ../frontend/openapi.json /tmp/openapi.json
+      - name: App imports with runtime dependencies only (as in the Docker image)
+        env:
+          UV_PROJECT_ENVIRONMENT: /tmp/runtime-venv
+          WQ_SECRET_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+        run: |
+          uv sync --frozen --no-dev
+          /tmp/runtime-venv/bin/python -c "import app.main"
 
   frontend:
     runs-on: ubuntu-latest
