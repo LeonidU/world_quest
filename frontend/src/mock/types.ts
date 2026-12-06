@@ -1,0 +1,95 @@
+/**
+ * Domain types for the screens that still run on stubs.
+ * When the backend grows these endpoints, replace them with types
+ * generated from openapi.json (see src/api/schema.d.ts).
+ */
+
+export type Persona = {
+  name: string;
+  /** Who the wanderer is, in a sentence or two. */
+  summary: string;
+  appearance: string;
+  /** Background, goals, secrets: what the narrator should know. */
+  backstory: string;
+};
+
+export type LoreEntry = {
+  id: string;
+  /** Words that pull this entry into the prompt when they appear in the story. */
+  keys: string[];
+  content: string;
+};
+
+export type Character = {
+  id: string;
+  name: string;
+  role: string;
+  description: string;
+  personality: string;
+  /** Where the character came from: set up with the world, or met during the story. */
+  origin: "initial" | "generated";
+};
+
+export type World = {
+  id: string;
+  title: string;
+  tone: string;
+  description: string;
+  /** First message of the story, shown before the player's first turn. */
+  opening: string;
+  lorebook: LoreEntry[];
+  persona: Persona;
+  companions: Character[];
+  createdAt: string;
+};
+
+export type WorldDraft = Omit<World, "id" | "createdAt">;
+
+export type Message = {
+  id: string;
+  role: "narrator" | "player" | "system";
+  text: string;
+  createdAt: string;
+};
+
+/** One playthrough of a world. */
+export type Campaign = {
+  worldId: string;
+  messages: Message[];
+  /** Characters travelling with the persona right now. */
+  companions: Character[];
+  /** Everyone else the persona has met along the way. */
+  encountered: Character[];
+};
+
+export type ProviderKind = "openai-compatible" | "anthropic";
+
+export type Provider = {
+  id: string;
+  name: string;
+  kind: ProviderKind;
+  baseUrl: string;
+  /** The key itself is write-only; the server only ever returns its last characters. */
+  apiKeyHint: string | null;
+};
+
+export type ProviderInput = Omit<Provider, "apiKeyHint"> & { apiKey?: string };
+
+export const ROLE_KEYS = ["narrator", "persona", "companions", "npc_cards"] as const;
+export type RoleKey = (typeof ROLE_KEYS)[number];
+
+export type RoleBinding = {
+  providerId: string | null;
+  model: string;
+  temperature: number;
+};
+
+export type Settings = {
+  providers: Provider[];
+  roles: Record<RoleKey, RoleBinding>;
+};
+
+export type SettingsInput = {
+  providers: ProviderInput[];
+  roles: Record<RoleKey, RoleBinding>;
+};

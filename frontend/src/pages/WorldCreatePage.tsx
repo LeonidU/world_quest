@@ -1,0 +1,289 @@
+import { useState, type FormEvent, type ReactNode } from "react";
+import { useNavigate } from "react-router";
+import { newId } from "../mock/api";
+import { useCreateWorld, useGenerateCharacter } from "../mock/hooks";
+import type { Character, LoreEntry, Persona, WorldDraft } from "../mock/types";
+import { AppShell, Ornament, Panel, StubNote } from "../ui";
+
+const STEPS = [
+  { key: "persona", title: "Странник", hint: "Кем ты будешь в этом мире" },
+  { key: "world", title: "Мир", hint: "Земля, её тон и лорбук" },
+  { key: "companions", title: "Спутники", hint: "Кто идёт рядом с самого начала" },
+] as const;
+type StepKey = (typeof STEPS)[number]["key"];
+
+const EMPTY_PERSONA: Persona = { name: "", summary: "", appearance: "", backstory: "" };
+
+const blankCharacter = (): Character => ({
+  id: newId(),
+  name: "",
+  role: "",
+  description: "",
+  personality: "",
+  origin: "initial",
+});
+
+type Errors = Partial<Record<"personaName" | "title" | "description" | "companions", string>>;
+
+function validate(d: WorldDraft): Errors {
+  const e: Errors = {};
+  if (!d.persona.name.trim()) e.personaName = "Дай страннику имя";
+  if (!d.title.trim()) e.title = "У мира должно быть название";
+  if (!d.description.trim()) e.description = "Опиши мир хотя бы парой фраз";
+  if (d.companions.some((c) => !c.name.trim())) e.companions = "У каждого спутника должно быть имя";
+  return e;
+}
+
+const stepOf = (e: Errors): StepKey | null =>
+  e.personaName ? "persona" : e.title || e.description ? "world" : e.companions ? "companions" : null;
+
+export function WorldCreatePage() {
+  const [step, setStep] = useState<StepKey>("persona");
+  const [persona, setPersona] = useState<Persona>(EMPTY_PERSONA);
+  const [title, setTitle] = useState("");
+  const [tone, setTone] = useState("");
+  const [description, setDescription] = useState("");
+  const [opening, setOpening] = useState("");
+  const [lorebook, setLorebook] = useState<LoreEntry[]>([]);
+  const [companions, setCompanions] = useState<Character[]>([]);
+  const [errors, setErrors] = useState<Errors>({});
+
+  const create = useCreateWorld();
+  const navigate = useNavigate();
+  const stepIndex = STEPS.findIndex((s) => s.key === step);
+
+  const onSubmit = (ev: FormEvent) => {
+    ev.preventDefault();
+    const draft: WorldDraft = { persona, title, tone, description, opening, lorebook, companions };
+    const found = validate(draft);
+    setErrors(found);
+    const bad = stepOf(found);
+    if (bad) {
+      setStep(bad);
+      return;
+    }
+    create.mutate(draft, { onSuccess: (w) => navigate(`/worlds/${w.id}/play`) });
+  };
+
+  const setP = (k: keyof Persona) => (v: string) => setPersona((p) => ({ ...p, [k]: v }));
+
+  return (
+    <AppShell>
+      <div className="page-head">
+        <h1>Новый мир</h1>
+      </div>
+      <Ornament glyph="✠" />
+      <StubNote>Заглушка: мир сохранится только в этом браузере, LLM не вызывается.</StubNote>
+
+      <ol className="steps" role="tablist" aria-label="Части мира">
+        {STEPS.map((s, i) => (
+          <li key={s.key}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={step === s.key}
+              className={step === s.key ? "step active" : "step"}
+              onClick={() => setStep(s.key)}
+            >
+              <span className="num">{["I", "II", "III"][i]}</span>
+              <span className="title">{s.title}</span>
+              <small>{s.hint}</small>
+            </button>
+          </li>
+        ))}
+      </ol>
+
+      <form onSubmit={onSubmit} noValidate>
+        <Panel className="create-panel">
+          {step === "persona" && (
+            <fieldset>
+              <legend>Странник</legend>
+              <Field label="Имя" error={errors.personaName}>
+                <input value={persona.name} onChange={(e) => setP("name")(e.target.value)} placeholder="Мартин из Вормса" />
+              </Field>
+              <Field label="Кто он">
+                <input
+                  value={persona.summary}
+                  onChange={(e) => setP("summary")(e.target.value)}
+                  placeholder="Странствующий клирик, присланный епископом с ревизией"
+                />
+              </Field>
+              <Field label="Внешность">
+                <textarea rows={2} value={persona.appearance} onChange={(e) => setP("appearance")(e.target.value)} />
+              </Field>
+              <Field label="Предыстория, цели и тайны" hint="Это прочтёт рассказчик, но не другие персонажи.">
+                <textarea rows={5} value={persona.backstory} onChange={(e) => setP("backstory")(e.target.value)} />
+              </Field>
+            </fieldset>
+          )}
+
+          {step === "world" && (
+            <fieldset>
+              <legend>Мир</legend>
+              <Field label="Название" error={errors.title}>
+                <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Обитель Святого Мавра" />
+              </Field>
+              <Field label="Жанр и тон" hint="Например: готический детектив, тихий ужас, XIII век.">
+                <input value={tone} onChange={(e) => setTone(e.target.value)} />
+              </Field>
+              <Field label="Описание мира" error={errors.description}>
+                <textarea rows={6} value={description} onChange={(e) => setDescription(e.target.value)} />
+              </Field>
+              <Field label="Первая сцена" hint="С неё начнётся летопись. Можно оставить пустой, тогда рассказчик начнёт сам.">
+                <textarea rows={4} value={opening} onChange={(e) => setOpening(e.target.value)} />
+              </Field>
+              <LorebookEditor entries={lorebook} onChange={setLorebook} />
+            </fieldset>
+          )}
+
+          {step === "companions" && (
+            <fieldset>
+              <legend>Спутники</legend>
+              <p className="muted">
+                Начальные NPC, которые идут с тобой с первой сцены. Остальных персонажей мир будет порождать сам по ходу
+                истории. Спутников может и не быть.
+              </p>
+              {errors.companions && <p className="error" role="alert">{errors.companions}</p>}
+              <CompanionsEditor items={companions} onChange={setCompanions} />
+            </fieldset>
+          )}
+        </Panel>
+
+        <div className="row wizard-nav">
+          <button type="button" className="ghost" disabled={stepIndex === 0} onClick={() => setStep(STEPS[stepIndex - 1].key)}>
+            Назад
+          </button>
+          <span className="spacer" />
+          {stepIndex < STEPS.length - 1 && (
+            <button type="button" className="ghost" onClick={() => setStep(STEPS[stepIndex + 1].key)}>
+              Далее: {STEPS[stepIndex + 1].title}
+            </button>
+          )}
+          <button type="submit" disabled={create.isPending}>
+            {create.isPending ? "Записываем…" : "Создать мир"}
+          </button>
+        </div>
+        {Object.keys(errors).length > 0 && (
+          <p className="error" role="alert">Не всё заполнено: проверь отмеченные поля.</p>
+        )}
+      </form>
+    </AppShell>
+  );
+}
+
+function Field({ label, hint, error, children }: { label: string; hint?: string; error?: string; children: ReactNode }) {
+  return (
+    <label className={error ? "field invalid" : "field"}>
+      {label}
+      {children}
+      {hint && <small className="hint">{hint}</small>}
+      {error && <small className="error">{error}</small>}
+    </label>
+  );
+}
+
+function LorebookEditor({ entries, onChange }: { entries: LoreEntry[]; onChange: (e: LoreEntry[]) => void }) {
+  const update = (id: string, patch: Partial<LoreEntry>) =>
+    onChange(entries.map((e) => (e.id === id ? { ...e, ...patch } : e)));
+
+  return (
+    <section className="lorebook">
+      <div className="row">
+        <h3>Лорбук <small className="muted">(необязательно)</small></h3>
+        <span className="spacer" />
+        <button type="button" className="ghost" disabled title="Появится на втором этапе">
+          Импорт
+        </button>
+        <button type="button" className="ghost" onClick={() => onChange([...entries, { id: newId(), keys: [], content: "" }])}>
+          + Запись
+        </button>
+      </div>
+      <p className="muted hint">
+        Факты о мире, которые рассказчик подтягивает, когда в истории встречаются ключевые слова.
+      </p>
+      {entries.map((e, i) => (
+        <div key={e.id} className="lore-entry">
+          <label>
+            Ключевые слова, через запятую
+            <input
+              aria-label={`Ключевые слова записи ${i + 1}`}
+              defaultValue={e.keys.join(", ")}
+              onBlur={(ev) => update(e.id, { keys: ev.target.value.split(",").map((k) => k.trim()).filter(Boolean) })}
+              placeholder="скрипторий, библиотека"
+            />
+          </label>
+          <label>
+            Текст
+            <textarea rows={3} value={e.content} onChange={(ev) => update(e.id, { content: ev.target.value })} />
+          </label>
+          <button type="button" className="link" onClick={() => onChange(entries.filter((x) => x.id !== e.id))}>
+            Удалить запись
+          </button>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function CompanionsEditor({ items, onChange }: { items: Character[]; onChange: (c: Character[]) => void }) {
+  const [hint, setHint] = useState("");
+  const generate = useGenerateCharacter();
+  const update = (id: string, patch: Partial<Character>) =>
+    onChange(items.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+
+  return (
+    <div className="companion-editor">
+      {items.map((c, i) => (
+        <Panel key={c.id} as="div" className="companion-form">
+          <div className="row">
+            <span className="sigil" aria-hidden="true">{c.name.trim()[0] ?? "?"}</span>
+            <h3>{c.name.trim() || `Спутник ${i + 1}`}</h3>
+            <span className="spacer" />
+            <button type="button" className="link" onClick={() => onChange(items.filter((x) => x.id !== c.id))}>
+              Убрать
+            </button>
+          </div>
+          <div className="grid-2">
+            <label>
+              Имя
+              <input aria-label={`Имя спутника ${i + 1}`} value={c.name} onChange={(e) => update(c.id, { name: e.target.value })} />
+            </label>
+            <label>
+              Роль
+              <input value={c.role} onChange={(e) => update(c.id, { role: e.target.value })} placeholder="Травница из деревни" />
+            </label>
+          </div>
+          <label>
+            Описание
+            <textarea rows={2} value={c.description} onChange={(e) => update(c.id, { description: e.target.value })} />
+          </label>
+          <label>
+            Характер и манера речи
+            <textarea rows={2} value={c.personality} onChange={(e) => update(c.id, { personality: e.target.value })} />
+          </label>
+        </Panel>
+      ))}
+
+      <div className="row add-companion">
+        <button type="button" className="ghost" onClick={() => onChange([...items, blankCharacter()])}>
+          + Спутник вручную
+        </button>
+        <span className="muted">или</span>
+        <input
+          className="grow"
+          value={hint}
+          onChange={(e) => setHint(e.target.value)}
+          placeholder="Подсказка для генератора: «старый звонарь, знает легенды»"
+          aria-label="Подсказка для генератора карточки"
+        />
+        <button
+          type="button"
+          disabled={generate.isPending}
+          onClick={() => generate.mutate(hint, { onSuccess: (c) => { onChange([...items, c]); setHint(""); } })}
+        >
+          {generate.isPending ? "Пишем карточку…" : "Сгенерировать"}
+        </button>
+      </div>
+    </div>
+  );
+}
