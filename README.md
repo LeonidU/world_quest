@@ -1,1 +1,76 @@
-# world_quest
+# World Quest
+
+Веб-приложение для интерактивных миров: игрок путешествует по миру, который пишет LLM, и встречает NPC, сгенерированных по ходу повествования.
+
+Архитектура и план этапов: [World Quest — архитектура](https://claude.ai/artifact/NJtJrTBV4eWxbiEBagxsnx).
+
+Сейчас готов **этап 0 (каркас)**: регистрация, вход и выход, серверные сессии, первая миграция БД, Docker Compose и CI.
+
+## Стек
+
+| Часть | Технологии |
+|---|---|
+| Бэкенд (`backend/`) | Python 3.12+, FastAPI, Pydantic v2, SQLAlchemy 2 (async, asyncpg), Alembic, argon2id (pwdlib) |
+| Фронтенд (`frontend/`) | Vite, React 19, TypeScript, React Router, TanStack Query, openapi-fetch |
+| БД | PostgreSQL 16 с pgvector |
+| Инструменты | uv, ruff, mypy, pytest; oxlint, Vitest, Testing Library |
+
+## Запуск всего стека в Docker
+
+```bash
+docker compose up --build
+```
+
+Приложение откроется на http://localhost:8080. Миграции применяются автоматически при старте бэкенда.
+
+## Локальная разработка
+
+Нужны Python 3.12+, [uv](https://docs.astral.sh/uv/), Node 22 и PostgreSQL (можно поднять только БД: `docker compose up db`).
+
+```bash
+# Бэкенд: http://localhost:8000, документация API на /api/docs
+cd backend
+cp .env.example .env          # при необходимости поправь WQ_DATABASE_URL
+uv sync
+uv run alembic upgrade head
+uv run uvicorn app.main:app --reload
+
+# Фронтенд: http://localhost:5173, /api проксируется на :8000
+cd frontend
+npm install
+npm run dev
+```
+
+## Тесты и проверки
+
+```bash
+# Бэкенд (нужна тестовая БД; по умолчанию worldquest_test у пользователя wq/wq)
+cd backend
+uv run pytest
+uv run ruff check . && uv run ruff format --check . && uv run mypy app tests
+
+# Фронтенд
+cd frontend
+npm test && npm run lint && npm run typecheck
+```
+
+Тестовую БД можно задать через `WQ_DATABASE_URL`. Тесты прогоняют настоящие миграции Alembic с нуля.
+
+## Контракт API
+
+Типы фронтенда генерируются из OpenAPI-схемы бэкенда. После изменения API:
+
+```bash
+cd backend && uv run python -m scripts.export_openapi   # пишет frontend/openapi.json
+cd ../frontend && npm run gen:api                       # обновляет src/api/schema.d.ts
+```
+
+CI падает, если схема или типы устарели.
+
+## Авторизация
+
+- Пароли хешируются argon2id.
+- Сессия хранится на сервере (таблица `auth_sessions`), в браузере только httpOnly cookie `wq_session` с `SameSite=Lax`. В БД лежит SHA-256 токена, а не сам токен.
+- Выход удаляет сессию на сервере, старая cookie перестаёт работать.
+- Неудачные входы ограничены: 10 попыток за 15 минут на пару IP и логин (в памяти процесса; при нескольких процессах бэкенда перенести в Redis).
+- За HTTPS включи `WQ_COOKIE_SECURE=true`.
