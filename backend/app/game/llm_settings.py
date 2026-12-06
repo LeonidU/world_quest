@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crypto import decrypt, encrypt, key_hint
-from app.llm.adapter import LLM, LLMError
+from app.llm.adapter import LLM, LLMError, normalize_base_url
 from app.models import UserSettings
 from app.schemas_game import (
     ROLE_KEYS,
@@ -79,7 +79,7 @@ def apply(us: UserSettings, data: SettingsIn) -> None:
             "id": p.id,
             "name": p.name.strip(),
             "kind": p.kind,
-            "baseUrl": p.base_url.strip(),
+            "baseUrl": normalize_base_url(p.kind, p.base_url),
             "apiKeyEnc": prev.get("apiKeyEnc"),
             "apiKeyHint": prev.get("apiKeyHint"),
         }

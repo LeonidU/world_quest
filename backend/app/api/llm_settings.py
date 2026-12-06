@@ -2,7 +2,13 @@ from fastapi import APIRouter
 
 from app.api.deps import CurrentUser, DbSession
 from app.game import llm_settings
-from app.llm.adapter import LLMError, list_models
+from app.llm.adapter import (
+    LLMError,
+    check_openrouter_key,
+    is_openrouter,
+    list_models,
+    normalize_base_url,
+)
 from app.schemas_game import ConnectionCheck, ProviderTestRequest, SettingsIn, SettingsOut
 
 router = APIRouter(prefix="/settings", tags=["settings"])
@@ -33,8 +39,12 @@ async def test_provider(
     key = llm_settings.provider_key(us, p)
     if not key and p.kind == "anthropic":
         return ConnectionCheck(ok=False, message="Не указан ключ API", models=[])
+    base_url = normalize_base_url(p.kind, p.base_url)
+    message = "Соединение есть"
     try:
-        models = await list_models(p.kind, p.base_url.strip(), key)
+        models = await list_models(p.kind, base_url, key)
+        if p.kind == "openai-compatible" and is_openrouter(base_url):
+            message += ", " + await check_openrouter_key(base_url, key)
     except LLMError as exc:
-        return ConnectionCheck(ok=False, message=f"Ошибка: {exc}", models=[])
-    return ConnectionCheck(ok=True, message="Соединение есть", models=models)
+        return ConnectionCheck(ok=False, message=f"Ошибка: {exc}", models=[], base_url=base_url)
+    return ConnectionCheck(ok=True, message=message, models=models, base_url=base_url)

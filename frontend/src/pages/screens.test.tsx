@@ -109,6 +109,14 @@ async function fakeServer(input: RequestInfo | URL, init?: RequestInit): Promise
     return json(db.campaign);
   }
   if (key === "GET /api/settings") return json(db.settings);
+  if (key === "POST /api/settings/test-provider") {
+    return json({
+      ok: true,
+      message: "Соединение есть, ключ принят",
+      models: ["qwen/qwen4-35b-a3b", "deepseek/deepseek-v4"],
+      baseUrl: "https://openrouter.ai/api/v1",
+    });
+  }
   if (key === "PUT /api/settings") {
     db.lastSettingsBody = body!;
     const input = JSON.parse(body!) as { providers: Json[]; roles: Json };
@@ -197,5 +205,26 @@ describe("settings", () => {
     expect(sent.roles.narrator.model).toBe("deepseek-flash");
     expect(sent.roles.npc_cards.providerId).toBe(sent.providers[0].id);
     expect(JSON.stringify({ ...localStorage })).not.toContain("sk-secret");
+  });
+
+  it("adds OpenRouter, trims a pasted endpoint and flags an unknown model", async () => {
+    renderApp("/settings");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "+ OpenRouter" }));
+    const url = screen.getByDisplayValue("https://openrouter.ai/api/v1");
+    await user.clear(url);
+    await user.type(url, "https://openrouter.ai/api/v1/chat/completions");
+    expect(screen.getByLabelText("Ключ API провайдера 1")).toHaveAttribute("placeholder", "sk-or-…");
+    expect(screen.getByDisplayValue("qwen/qwen4-35b-a3b")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Проверить соединение" }));
+    expect(await screen.findByText(/Соединение есть, ключ принят/)).toBeInTheDocument();
+    expect(screen.getByDisplayValue("https://openrouter.ai/api/v1")).toBeInTheDocument();
+    expect(screen.queryByText(/нет такой модели/)).not.toBeInTheDocument();
+
+    const model = screen.getByDisplayValue("qwen/qwen4-35b-a3b");
+    await user.clear(model);
+    await user.type(model, "qwen/qwen9");
+    expect(screen.getByText(/нет такой модели/)).toBeInTheDocument();
   });
 });

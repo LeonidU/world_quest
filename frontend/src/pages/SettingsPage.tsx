@@ -39,6 +39,8 @@ export function SettingsPage() {
   return <SettingsForm initial={settings.data} />;
 }
 
+const keyPlaceholder = (baseUrl: string) => (baseUrl.includes("openrouter.ai") ? "sk-or-…" : "sk-…");
+
 function SettingsForm({ initial }: { initial: Settings }) {
   const save = useSaveSettings();
   const [form, setForm] = useState<FormState>(() => toForm(initial));
@@ -79,6 +81,8 @@ function SettingsForm({ initial }: { initial: Settings }) {
     const { apiKeyHint: _hint, ...input } = p;
     const result = await testProvider(input);
     setChecks((c) => ({ ...c, [p.id]: result }));
+    // Show the address the server will actually use, e.g. without a pasted /chat/completions.
+    if (result.baseUrl && result.baseUrl !== p.baseUrl) updateProvider(p.id, { baseUrl: result.baseUrl });
   };
 
   const onSubmit = (e: FormEvent) => {
@@ -114,11 +118,14 @@ function SettingsForm({ initial }: { initial: Settings }) {
             <h2>Провайдеры LLM</h2>
             <span className="spacer" />
             <button type="button" className="ghost" onClick={() => addProvider("deepseek")}>+ DeepSeek</button>
+            <button type="button" className="ghost" onClick={() => addProvider("openrouter")}>+ OpenRouter</button>
             <button type="button" className="ghost" onClick={() => addProvider("openai")}>+ OpenAI-совместимый</button>
             <button type="button" className="ghost" onClick={() => addProvider("anthropic")}>+ Anthropic</button>
           </div>
           <p className="muted hint">
-            OpenAI-совместимый адрес подходит для OpenAI, OpenRouter, DeepSeek, локальных Ollama и LM Studio.
+            OpenAI-совместимый адрес подходит для OpenAI, OpenRouter, DeepSeek, локальных Ollama и LM Studio. Адрес
+            нужен базовый, например https://openrouter.ai/api/v1; если вставить полный путь с /chat/completions,
+            лишнее отрежется само. Модели OpenRouter называются как на их сайте: qwen/qwen4-35b-a3b.
           </p>
           {form.providers.length === 0 && <p className="muted empty">Пока ни одного провайдера. Добавь хотя бы один.</p>}
           {form.providers.map((p, i) => {
@@ -152,7 +159,7 @@ function SettingsForm({ initial }: { initial: Settings }) {
                       aria-label={`Ключ API провайдера ${i + 1}`}
                       value={p.apiKey ?? ""}
                       onChange={(e) => updateProvider(p.id, { apiKey: e.target.value })}
-                      placeholder={p.apiKeyHint ? `сохранён, ${p.apiKeyHint}` : "sk-…"}
+                      placeholder={p.apiKeyHint ? `сохранён, ${p.apiKeyHint}` : keyPlaceholder(p.baseUrl)}
                     />
                   </label>
                 </div>
@@ -183,6 +190,7 @@ function SettingsForm({ initial }: { initial: Settings }) {
             {ROLE_KEYS.map((key) => {
               const r = form.roles[key];
               const models = modelsFor(r.providerId);
+              const unknownModel = models.length > 0 && r.model.trim() !== "" && !models.includes(r.model.trim());
               return (
                 <fieldset key={key} className="role">
                   <legend>{ROLES[key].title}</legend>
@@ -212,6 +220,11 @@ function SettingsForm({ initial }: { initial: Settings }) {
                       <datalist id={`models-${key}`}>
                         {models.map((m) => <option key={m} value={m} />)}
                       </datalist>
+                      {unknownModel && (
+                        <span className="check error" role="alert">
+                          У провайдера нет такой модели, проверь название
+                        </span>
+                      )}
                     </label>
                     <label>
                       Температура: {r.temperature.toFixed(1)}
