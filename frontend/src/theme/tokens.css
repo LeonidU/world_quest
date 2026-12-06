@@ -1,0 +1,51 @@
+/*
+ * Design tokens for the "monastery that keeps its secrets" theme.
+ * Every screen should use these variables instead of raw colours or fonts,
+ * so the whole app can be re-tuned from this file.
+ */
+:root {
+  color-scheme: dark;
+
+  /* Stone and shadow */
+  --c-night: #0b0a08;        /* deepest background, crypt */
+  --c-stone: #14110e;        /* page background */
+  --c-stone-2: #1c1813;      /* panels, cards */
+  --c-stone-3: #262019;      /* raised elements, inputs */
+  --c-mortar: #3b3127;       /* borders */
+
+  /* Parchment and ink */
+  --c-vellum: #e4d8bf;       /* main text, warm off-white */
+  --c-vellum-dim: #a89b84;   /* secondary text */
+  --c-ash: #6f6556;          /* placeholders, disabled */
+
+  /* Gilding, wax and candlelight */
+  --c-gold: #c29a4b;         /* accents, ornaments, links */
+  --c-gold-bright: #e2bf72;  /* hover */
+  --c-crimson: #7c1f1c;      /* primary actions, wax seal */
+  --c-crimson-bright: #9e2b25;
+  --c-candle: rgba(226, 170, 90, 0.10);
+  --c-error: #e0796b;
+
+  /* Semantic aliases */
+  --bg: var(--c-stone);
+  --fg: var(--c-vellum);
+  --muted: var(--c-vellum-dim);
+  --card: var(--c-stone-2);
+  --border: var(--c-mortar);
+  --accent: var(--c-gold);
+  --error: var(--c-error);
+
+  /* Typography */
+  --font-display: "Ruslan Display", "Alegreya SC", Georgia, serif;
+  --font-heading: "Alegreya SC", Georgia, serif;
+  --font-body: "Alegreya", Georgia, "Times New Roman", serif;
+  --text-base: 1.125rem;     /* 18px: comfortable for long reading */
+  --leading: 1.65;
+  --measure: 68ch;           /* max line length for narration */
+
+  /* Shape and depth */
+  --radius: 3px;
+  --shadow-deep: 0 18px 50px rgba(0, 0, 0, 0.65), 0 2px 0 rgba(0, 0, 0, 0.4);
+  --glow-gold: 0 0 0 1px var(--c-gold), 0 0 14px rgba(194, 154, 75, 0.35);
+  --rule: linear-gradient(90deg, transparent, var(--c-gold) 20%, var(--c-gold) 80%, transparent);
+}
