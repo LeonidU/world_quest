@@ -1,0 +1,330 @@
+import json
+import logging
+import random
+import uuid
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
+
+from app.api.deps import CurrentUser, DbSession
+from app.config import get_settings
+from app.db import SessionLocal
+from app.game import llm_settings
+from app.game.engine import TurnInput, generate_card, run_turn
+from app.llm.adapter import LLMError
+from app.models import Campaign, Message, UserSettings, World
+from app.schemas_game import (
+    CampaignOut,
+    Character,
+    CompanionRequest,
+    GenerateCharacterRequest,
+    MessageOut,
+    TurnRequest,
+    WorldDraft,
+    WorldOut,
+)
+
+log = logging.getLogger(__name__)
+router = APIRouter(tags=["worlds"])
+
+SAMPLE_WORLD = json.loads(
+    (Path(__file__).parent.parent / "game" / "sample_world.json").read_text(encoding="utf-8")
+)
+
+
+def _world_dict(w: World) -> dict[str, Any]:
+    return WorldOut.model_validate(w).model_dump(mode="json", by_alias=True)
+
+
+async def _own_world(db: AsyncSession, user_id: uuid.UUID, world_id: uuid.UUID) -> World:
+    w = await db.get(World, world_id)
+    if w is None or w.user_id != user_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "World not found")
+    return w
+
+
+def _new_world(user_id: uuid.UUID, draft: WorldDraft) -> World:
+    d = draft.model_dump(mode="json", by_alias=True)
+    return World(
+        user_id=user_id,
+        title=d["title"],
+        tone=d["tone"],
+        description=d["description"],
+        opening=d["opening"],
+        lorebook=d["lorebook"],
+        persona=d["persona"],
+        companions=d["companions"],
+    )
+
+
+# ---------- Worlds ----------
+
+
+@router.get("/worlds", response_model=list[WorldOut])
+async def list_worlds(user: CurrentUser, db: DbSession) -> list[World]:
+    us = await llm_settings.load(db, user.id)
+    if not us.sample_seeded:
+        # Every new account gets one ready-made world to try.
+        us.sample_seeded = True
+        db.add(_new_world(user.id, WorldDraft.model_validate(SAMPLE_WORLD)))
+        await db.commit()
+    rows = await db.scalars(
+        select(World).where(World.user_id == user.id).order_by(World.created_at.desc())
+    )
+    return list(rows)
+
+
+@router.post("/worlds", response_model=WorldOut, status_code=status.HTTP_201_CREATED)
+async def create_world(draft: WorldDraft, user: CurrentUser, db: DbSession) -> World:
+    w = _new_world(user.id, draft)
+    db.add(w)
+    await db.commit()
+    await db.refresh(w)
+    return w
+
+
+@router.get("/worlds/{world_id}", response_model=WorldOut)
+async def get_world(world_id: uuid.UUID, user: CurrentUser, db: DbSession) -> World:
+    return await _own_world(db, user.id, world_id)
+
+
+@router.delete("/worlds/{world_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_world(world_id: uuid.UUID, user: CurrentUser, db: DbSession) -> None:
+    w = await _own_world(db, user.id, world_id)
+    await db.delete(w)
+    await db.commit()
+
+
+# ---------- Campaign ----------
+
+
+async def _campaign(db: AsyncSession, world: World) -> Campaign:
+    c = await db.scalar(select(Campaign).where(Campaign.world_id == world.id))
+    if c is None:
+        c = Campaign(
+            world_id=world.id,
+            state={"companions": world.companions, "encountered": [], "lastSpawnTurn": 0},
+        )
+        db.add(c)
+        await db.flush()
+        if world.opening.strip():
+            db.add(Message(campaign_id=c.id, seq=1, role="narrator", text=world.opening))
+            await db.flush()
+    return c
+
+
+async def _messages(db: AsyncSession, campaign_id: uuid.UUID) -> list[Message]:
+    rows = await db.scalars(
+        select(Message).where(Message.campaign_id == campaign_id).order_by(Message.seq)
+    )
+    return list(rows)
+
+
+async def _campaign_out(db: AsyncSession, c: Campaign) -> CampaignOut:
+    return CampaignOut(
+        world_id=c.world_id,
+        messages=[MessageOut.model_validate(m) for m in await _messages(db, c.id)],
+        companions=[Character.model_validate(x) for x in c.state.get("companions", [])],
+        encountered=[Character.model_validate(x) for x in c.state.get("encountered", [])],
+    )
+
+
+@router.get("/worlds/{world_id}/campaign", response_model=CampaignOut)
+async def get_campaign(world_id: uuid.UUID, user: CurrentUser, db: DbSession) -> CampaignOut:
+    c = await _campaign(db, await _own_world(db, user.id, world_id))
+    await db.commit()
+    return await _campaign_out(db, c)
+
+
+@router.post("/worlds/{world_id}/campaign/restart", response_model=CampaignOut)
+async def restart_campaign(world_id: uuid.UUID, user: CurrentUser, db: DbSession) -> CampaignOut:
+    w = await _own_world(db, user.id, world_id)
+    await db.execute(delete(Campaign).where(Campaign.world_id == w.id))
+    c = await _campaign(db, w)
+    await db.commit()
+    return await _campaign_out(db, c)
+
+
+@router.post("/worlds/{world_id}/campaign/companions", response_model=CampaignOut)
+async def set_companion(
+    world_id: uuid.UUID, data: CompanionRequest, user: CurrentUser, db: DbSession
+) -> CampaignOut:
+    c = await _campaign(db, await _own_world(db, user.id, world_id))
+    src, dst = ("encountered", "companions") if data.join else ("companions", "encountered")
+    state = dict(c.state)
+    moved = next((x for x in state.get(src, []) if x["id"] == data.character_id), None)
+    if moved is not None:
+        state[src] = [x for x in state[src] if x["id"] != data.character_id]
+        state[dst] = [*state.get(dst, []), moved]
+        c.state = state
+        name = moved["name"]
+        text = f"{name} теперь идёт с тобой." if data.join else f"{name} покидает отряд."
+        db.add(Message(campaign_id=c.id, seq=await _next_seq(db, c.id), role="system", text=text))
+    await db.commit()
+    return await _campaign_out(db, c)
+
+
+async def _next_seq(db: AsyncSession, campaign_id: uuid.UUID) -> int:
+    current = await db.scalar(
+        select(func.max(Message.seq)).where(Message.campaign_id == campaign_id)
+    )
+    return (current or 0) + 1
+
+
+def _sse(event: str, data: Any) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
+
+
+def _stream(user_id: uuid.UUID, world_id: uuid.UUID, action: str | None) -> StreamingResponse:
+    """Runs one turn and streams it. action=None rewrites the last narrator answer."""
+
+    async def events() -> AsyncIterator[str]:
+        try:
+            async with SessionLocal() as db:
+                world = await _own_world(db, user_id, world_id)
+                c = await _campaign(db, world)
+                await db.commit()
+                msgs = await _messages(db, c.id)
+                us = await llm_settings.load(db, user_id)
+                await db.commit()
+
+                state = c.state
+                last_spawn = int(state.get("lastSpawnTurn", 0))
+                replaced: Message | None = None
+                if action is None:
+                    if len(msgs) < 2 or msgs[-1].role != "narrator" or msgs[-2].role != "player":
+                        msg = "Переписать можно только ответ на твой ход"
+                        yield _sse("error", {"message": msg})
+                        return
+                    replaced = msgs[-1]
+                    turn_action = msgs[-2].text
+                    history_msgs = msgs[:-2]
+                    meta = replaced.meta or {}
+                    last_spawn = int(meta.get("prevLastSpawnTurn", last_spawn))
+                    dropped = meta.get("newcomerId")
+                    companions = [x for x in state.get("companions", []) if x["id"] != dropped]
+                    encountered = [x for x in state.get("encountered", []) if x["id"] != dropped]
+                else:
+                    turn_action = action
+                    history_msgs = msgs
+                    companions = state.get("companions", [])
+                    encountered = state.get("encountered", [])
+
+                turn = sum(1 for m in history_msgs if m.role == "player") + 1
+                limit = get_settings().history_messages
+                history = [(m.role, m.text) for m in history_msgs][-limit:]
+                inp = TurnInput(
+                    world=_world_dict(world),
+                    companions=companions,
+                    encountered=encountered,
+                    history=history,
+                    action=turn_action,
+                    turn=turn,
+                    last_spawn_turn=last_spawn,
+                )
+
+                def llms(role: Any) -> Any:
+                    return llm_settings.llm_for(us, role)
+
+                result: dict[str, Any] | None = None
+                async for ev in run_turn(inp, llms, random.Random()):  # noqa: S311
+                    if ev.kind == "result":
+                        result = ev.data
+                    else:
+                        yield _sse(ev.kind, ev.data)
+                assert result is not None
+
+                # Persist the turn only once it has fully succeeded.
+                seq = await _next_seq(db, c.id)
+                if replaced is not None:
+                    await db.delete(replaced)
+                    seq = replaced.seq
+                else:
+                    db.add(Message(campaign_id=c.id, seq=seq, role="player", text=turn_action))
+                    seq += 1
+                newcomer = result["newcomer"]
+                if newcomer:
+                    encountered = [*encountered, newcomer]
+                    last_spawn = turn
+                db.add(
+                    Message(
+                        campaign_id=c.id,
+                        seq=seq,
+                        role="narrator",
+                        text=result["text"],
+                        meta=result["meta"],
+                    )
+                )
+                c.state = {
+                    **state,
+                    "companions": companions,
+                    "encountered": encountered,
+                    "lastSpawnTurn": last_spawn,
+                }
+                flag_modified(c, "state")
+                await db.commit()
+                out = await _campaign_out(db, c)
+                yield _sse("done", out.model_dump(mode="json", by_alias=True))
+        except HTTPException as exc:
+            yield _sse("error", {"message": str(exc.detail)})
+        except LLMError as exc:
+            yield _sse("error", {"message": f"LLM: {exc}"})
+        except Exception:
+            log.exception("turn failed")
+            yield _sse("error", {"message": "Сбой на сервере, подробности в логе бэкенда"})
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post(
+    "/worlds/{world_id}/campaign/turn",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/event-stream": {}}}},
+)
+async def play_turn(world_id: uuid.UUID, data: TurnRequest, user: CurrentUser) -> StreamingResponse:
+    """Server-sent events: status, npc, delta (narration chunks), then done (campaign) or error."""
+    return _stream(user.id, world_id, data.action.strip())
+
+
+@router.post(
+    "/worlds/{world_id}/campaign/regenerate",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/event-stream": {}}}},
+)
+async def regenerate(world_id: uuid.UUID, user: CurrentUser) -> StreamingResponse:
+    """Rewrites the last narrator answer. Same events as /turn."""
+    return _stream(user.id, world_id, None)
+
+
+# ---------- Characters ----------
+
+
+@router.post("/characters/generate", response_model=Character)
+async def generate_character(
+    data: GenerateCharacterRequest, user: CurrentUser, db: DbSession
+) -> Character:
+    us: UserSettings = await llm_settings.load(db, user.id)
+    await db.commit()
+    world = {
+        "title": data.world_title,
+        "tone": data.world_tone,
+        "description": data.world_description,
+    }
+    try:
+        card = await generate_card(
+            llm_settings.llm_for(us, "npc_cards"), world, data.hint, "", data.existing_names
+        )
+    except LLMError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"LLM: {exc}") from exc
+    card["origin"] = "initial"
+    return Character.model_validate(card)

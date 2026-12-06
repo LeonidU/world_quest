@@ -1,0 +1,185 @@
+import json
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy import select
+
+from app.db import SessionLocal
+from app.game import llm_settings
+from app.llm.adapter import ChatMessage, parse_json_object
+from app.models import UserSettings
+from tests.test_auth import register
+
+
+class FakeLLM:
+    """Stands in for every role; records what each role was asked."""
+
+    def __init__(self, role: str, calls: list[tuple[str, str]], spawn: bool) -> None:
+        self.role, self.calls, self.spawn = role, calls, spawn
+
+    async def complete(self, system: str, messages: list[ChatMessage], **_: Any) -> str:
+        self.calls.append((self.role, messages[-1].content))
+        return "*хмурится* Не здесь, странник."
+
+    async def complete_json(
+        self, system: str, messages: list[ChatMessage], **_: Any
+    ) -> dict[str, Any]:
+        self.calls.append((self.role, messages[-1].content))
+        if self.role == "director":
+            return {
+                "scene": "Амвросий прячет кодекс.",
+                "speakers": [{"name": "Брат Амвросий", "intent": "предостеречь"}],
+                "new_npc": {"concept": "слепой звонарь", "role": "звонарь"} if self.spawn else None,
+            }
+        return {
+            "name": "Звонарь Хуго",
+            "role": "звонарь",
+            "description": "Слеп.",
+            "personality": "Тих.",
+        }
+
+    async def stream(
+        self, system: str, messages: list[ChatMessage], **_: Any
+    ) -> AsyncIterator[str]:
+        self.calls.append((self.role, messages[-1].content))
+        for part in ["Свеча ", "гаснет."]:
+            yield part
+
+
+@pytest.fixture
+def fake_llm(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    box: dict[str, Any] = {"calls": [], "spawn": False}
+
+    def llm_for(us: UserSettings, role: str) -> FakeLLM:
+        return FakeLLM(role, box["calls"], box["spawn"])
+
+    monkeypatch.setattr(llm_settings, "llm_for", llm_for)
+    return box
+
+
+def sse(body: str) -> list[tuple[str, Any]]:
+    events = []
+    for block in body.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.splitlines())
+        events.append((lines["event"], json.loads(lines["data"])))
+    return events
+
+
+async def test_settings_keep_only_encrypted_key(client: AsyncClient) -> None:
+    await register(client)
+    r = await client.get("/api/settings")
+    assert r.status_code == 200
+    assert r.json()["roles"]["director"]["providerId"] is None
+
+    provider: dict[str, str] = {
+        "id": "ds",
+        "name": "DeepSeek",
+        "kind": "openai-compatible",
+        "baseUrl": "https://api.deepseek.com",
+        "apiKey": "sk-secret-1234",
+    }
+    body: dict[str, Any] = {
+        "providers": [provider],
+        "roles": {"narrator": {"providerId": "ds", "model": "deepseek-flash", "temperature": 1}},
+    }
+    r = await client.put("/api/settings", json=body)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["providers"][0]["apiKeyHint"] == "…1234"
+    assert "apiKey" not in out["providers"][0]
+    assert out["roles"]["narrator"]["model"] == "deepseek-flash"
+
+    async with SessionLocal() as db:
+        us = (await db.execute(select(UserSettings))).scalar_one()
+        assert "sk-secret" not in json.dumps(us.providers)
+        assert llm_settings.stored_key(us, "ds") == "sk-secret-1234"
+        # Roles without their own provider use the narrator's.
+        llm = llm_settings.llm_for(us, "director")
+        assert llm.model == "deepseek-flash"
+
+    # Saving without a key keeps the stored one.
+    provider.pop("apiKey")
+    r = await client.put("/api/settings", json=body)
+    assert r.json()["providers"][0]["apiKeyHint"] == "…1234"
+
+
+async def test_sample_world_and_crud(client: AsyncClient) -> None:
+    await register(client)
+    worlds = (await client.get("/api/worlds")).json()
+    assert [w["title"] for w in worlds] == ["Обитель Святого Мавра"]
+    wid = worlds[0]["id"]
+    await client.delete(f"/api/worlds/{wid}")
+    # The sample is seeded only once.
+    assert (await client.get("/api/worlds")).json() == []
+
+    r = await client.post(
+        "/api/worlds",
+        json={"title": "Копи", "persona": {"name": "Ганс"}, "opening": "Темно."},
+    )
+    assert r.status_code == 201, r.text
+    camp = (await client.get(f"/api/worlds/{r.json()['id']}/campaign")).json()
+    assert [m["text"] for m in camp["messages"]] == ["Темно."]
+
+
+async def test_turn_streams_and_persists(client: AsyncClient, fake_llm: dict[str, Any]) -> None:
+    await register(client)
+    wid = (await client.get("/api/worlds")).json()[0]["id"]
+    r = await client.post(
+        f"/api/worlds/{wid}/campaign/turn", json={"action": "Спрашиваю о кодексе"}
+    )
+    assert r.status_code == 200
+    events = sse(r.text)
+    kinds = [k for k, _ in events]
+    assert kinds[-1] == "done", events
+    assert "".join(d["text"] for k, d in events if k == "delta") == "Свеча гаснет."
+    roles = [role for role, _ in fake_llm["calls"]]
+    assert roles == ["director", "npc_voice", "narrator"]
+    # The narrator gets the director's plan and the NPC line.
+    narrator_prompt = fake_llm["calls"][-1][1]
+    assert "Амвросий прячет кодекс" in narrator_prompt and "Не здесь, странник" in narrator_prompt
+
+    camp = events[-1][1]
+    assert [m["role"] for m in camp["messages"]] == ["narrator", "player", "narrator"]
+    assert camp["messages"][-1]["meta"]["voices"][0]["name"] == "Брат Амвросий"
+
+
+async def test_new_npc_and_regenerate(client: AsyncClient, fake_llm: dict[str, Any]) -> None:
+    await register(client)
+    wid = (await client.get("/api/worlds")).json()[0]["id"]
+    fake_llm["spawn"] = True
+    events = sse(
+        (await client.post(f"/api/worlds/{wid}/campaign/turn", json={"action": "Жду"})).text
+    )
+    assert any(k == "npc" and d["name"] == "Звонарь Хуго" for k, d in events)
+    camp = events[-1][1]
+    assert [c["name"] for c in camp["encountered"]] == ["Звонарь Хуго"]
+
+    # Rewriting the answer drops the newcomer of the old answer and keeps one player message.
+    fake_llm["spawn"] = False
+    events = sse((await client.post(f"/api/worlds/{wid}/campaign/regenerate")).text)
+    camp = events[-1][1]
+    assert camp["encountered"] == []
+    assert [m["role"] for m in camp["messages"]] == ["narrator", "player", "narrator"]
+
+
+async def test_turn_without_provider_reports_error(client: AsyncClient) -> None:
+    await register(client)
+    wid = (await client.get("/api/worlds")).json()[0]["id"]
+    r = await client.post(f"/api/worlds/{wid}/campaign/turn", json={"action": "Иду"})
+    kind, data = sse(r.text)[-1]
+    assert kind == "error" and "провайдер" in data["message"]
+    camp = (await client.get(f"/api/worlds/{wid}/campaign")).json()
+    assert len(camp["messages"]) == 1  # nothing saved
+
+
+async def test_generate_character(client: AsyncClient, fake_llm: dict[str, Any]) -> None:
+    await register(client)
+    r = await client.post("/api/characters/generate", json={"hint": "звонарь"})
+    assert r.status_code == 200, r.text
+    assert r.json()["name"] == "Звонарь Хуго" and r.json()["origin"] == "initial"
+
+
+def test_parse_json_object_tolerates_fences() -> None:
+    assert parse_json_object('Вот:\n```json\n{"a": 1}\n```') == {"a": 1}

@@ -5,8 +5,11 @@ description = "World Quest backend: LLM-driven interactive worlds"
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
+    "anthropic>=2.17.0",
     "asyncpg>=0.32.0",
+    "cryptography>=51.0.1",
     "fastapi>=0.115",
+    "openai>=3.65.0",
     "pwdlib[argon2]>=0.4.2",
     "pydantic-settings>=2",
     "pydantic[email]>=2.14.4",
@@ -37,6 +40,9 @@ extend-exclude = ["alembic/versions"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "ASYNC", "S"]
 ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"app/game/prompts.py" = ["E501"]  # prompt text reads better unwrapped
 
 [tool.mypy]
 python_version = "3.12"

@@ -1,13 +1,27 @@
 import { useState, type FormEvent } from "react";
-import { newId, PROVIDER_PRESETS, testProvider, type ConnectionCheck } from "../mock/api";
-import { useSaveSettings, useSettings } from "../mock/hooks";
-import { ROLE_KEYS, type ProviderInput, type ProviderKind, type RoleBinding, type RoleKey, type Settings } from "../mock/types";
-import { AppShell, Ornament, Panel, StubNote } from "../ui";
+import { KIND_LABELS, newId, PROVIDER_PRESETS, testProvider } from "../game/api";
+import { useSaveSettings, useSettings } from "../game/hooks";
+import {
+  ROLE_KEYS,
+  type ConnectionCheck,
+  type ProviderInput,
+  type ProviderKind,
+  type RoleBinding,
+  type RoleKey,
+  type Settings,
+} from "../game/types";
+import { AppShell, Ornament, Panel } from "../ui";
 
 const ROLES: Record<RoleKey, { title: string; text: string }> = {
-  narrator: { title: "Мир и рассказчик", text: "Ведёт повествование: описывает сцены, последствия поступков, решает, кто появится." },
-  persona: { title: "Персона", text: "Пишет от лица твоего героя: подсказки ходов и автодополнение реплик." },
-  companions: { title: "Спутники и NPC", text: "Говорит голосами персонажей, держит их характер и память." },
+  narrator: {
+    title: "Рассказчик",
+    text: "Пишет сам текст истории: сцены, последствия поступков, вплетает реплики персонажей. Обязательная роль.",
+  },
+  director: {
+    title: "Режиссёр",
+    text: "Перед каждым ответом решает, что произойдёт, кто заговорит и как появится новый персонаж. Отвечает JSON-планом.",
+  },
+  npc_voice: { title: "Голос NPC", text: "Говорит за спутников и встречных: держит их характер и манеру речи." },
   npc_cards: { title: "Генератор карточек NPC", text: "Придумывает новых персонажей по ходу истории и при создании мира." },
 };
 
@@ -40,11 +54,18 @@ function SettingsForm({ initial }: { initial: Settings }) {
   const updateRole = (key: RoleKey, patch: Partial<RoleBinding>) =>
     touch({ ...form, roles: { ...form.roles, [key]: { ...form.roles[key], ...patch } } });
 
-  const addProvider = (kind: ProviderKind) => {
-    const preset = PROVIDER_PRESETS[kind];
+  const addProvider = (presetKey: string) => {
+    const preset = PROVIDER_PRESETS[presetKey];
+    const id = newId();
+    const roles = structuredClone(form.roles);
+    // The first provider becomes the narrator's, so one provider is enough to start playing.
+    if (!roles.narrator.providerId) roles.narrator = { ...roles.narrator, providerId: id, model: preset.model ?? "" };
     touch({
-      ...form,
-      providers: [...form.providers, { id: newId(), name: preset.label, kind, baseUrl: preset.baseUrl, apiKey: "", apiKeyHint: null }],
+      providers: [
+        ...form.providers,
+        { id, name: preset.label, kind: preset.kind, baseUrl: preset.baseUrl, apiKey: "", apiKeyHint: null },
+      ],
+      roles,
     });
   };
   const removeProvider = (id: string) => {
@@ -55,7 +76,8 @@ function SettingsForm({ initial }: { initial: Settings }) {
 
   const check = async (p: FormProvider) => {
     setChecks((c) => ({ ...c, [p.id]: "pending" }));
-    const result = await testProvider(p, Boolean(p.apiKeyHint));
+    const { apiKeyHint: _hint, ...input } = p;
+    const result = await testProvider(input);
     setChecks((c) => ({ ...c, [p.id]: result }));
   };
 
@@ -81,17 +103,18 @@ function SettingsForm({ initial }: { initial: Settings }) {
         <h1>Настройки</h1>
       </div>
       <Ornament glyph="⚜" />
-      <StubNote>
-        Заглушка: настройки хранятся в этом браузере, соединение по-настоящему не проверяется. Сам ключ не сохраняется,
-        остаются только его последние символы, как будет и на сервере.
-      </StubNote>
+      <p className="muted hint">
+        Ключи API хранятся на сервере в зашифрованном виде и обратно в браузер не отдаются: здесь видны только их
+        последние символы.
+      </p>
 
       <form onSubmit={onSubmit} className="settings" noValidate>
         <Panel>
           <div className="row">
             <h2>Провайдеры LLM</h2>
             <span className="spacer" />
-            <button type="button" className="ghost" onClick={() => addProvider("openai-compatible")}>+ OpenAI-совместимый</button>
+            <button type="button" className="ghost" onClick={() => addProvider("deepseek")}>+ DeepSeek</button>
+            <button type="button" className="ghost" onClick={() => addProvider("openai")}>+ OpenAI-совместимый</button>
             <button type="button" className="ghost" onClick={() => addProvider("anthropic")}>+ Anthropic</button>
           </div>
           <p className="muted hint">
@@ -110,8 +133,8 @@ function SettingsForm({ initial }: { initial: Settings }) {
                   <label>
                     Тип API
                     <select value={p.kind} onChange={(e) => updateProvider(p.id, { kind: e.target.value as ProviderKind })}>
-                      {Object.entries(PROVIDER_PRESETS).map(([k, v]) => (
-                        <option key={k} value={k}>{v.label}</option>
+                      {Object.entries(KIND_LABELS).map(([k, label]) => (
+                        <option key={k} value={k}>{label}</option>
                       ))}
                     </select>
                   </label>
@@ -153,8 +176,8 @@ function SettingsForm({ initial }: { initial: Settings }) {
         <Panel>
           <h2>Кто чем говорит</h2>
           <p className="muted hint">
-            Каждой части мира можно назначить своего провайдера и модель. Позже эти значения можно будет переопределить
-            для отдельного мира.
+            Каждой роли можно назначить своего провайдера и модель. Роль без провайдера берёт провайдера и модель
+            рассказчика, так что для начала достаточно настроить только его.
           </p>
           <div className="roles">
             {ROLE_KEYS.map((key) => {
@@ -172,7 +195,7 @@ function SettingsForm({ initial }: { initial: Settings }) {
                         value={r.providerId ?? ""}
                         onChange={(e) => updateRole(key, { providerId: e.target.value || null })}
                       >
-                        <option value="">не выбран</option>
+                        <option value="">{key === "narrator" ? "не выбран" : "как у рассказчика"}</option>
                         {form.providers.map((p) => (
                           <option key={p.id} value={p.id}>{p.name || "без названия"}</option>
                         ))}
@@ -210,6 +233,7 @@ function SettingsForm({ initial }: { initial: Settings }) {
 
         <div className="row">
           <span className="spacer" />
+          {save.isError && <span className="check error" role="alert">✗ {save.error.message}</span>}
           {saved && <span className="check ok" role="status">Сохранено</span>}
           <button type="submit" disabled={save.isPending}>{save.isPending ? "Сохраняем…" : "Сохранить"}</button>
         </div>

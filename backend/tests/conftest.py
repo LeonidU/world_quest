@@ -2,6 +2,7 @@ import os
 from collections.abc import AsyncIterator
 
 # Point the app at the test database before anything imports app settings.
+os.environ.setdefault("WQ_SECRET_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
 os.environ.setdefault(
     "WQ_DATABASE_URL", "postgresql+asyncpg://wq:wq@localhost:5432/worldquest_test"
 )
