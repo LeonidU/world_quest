@@ -302,6 +302,10 @@ button.link:hover:not(:disabled), button.ghost:hover:not(:disabled) {
 .manuscript em { color: var(--c-gold-bright); }
 .manuscript .speech { color: var(--c-gold-bright); }
 
+/* Roleplay markup: *actions* read as quiet italic stage directions, speech stands upright. */
+.act { font-style: italic; color: var(--c-vellum-dim); }
+.say { font-style: normal; color: var(--c-vellum); }
+
 /* ---------- Home ---------- */
 .page-head { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
 .page-head h1 { margin: 0; }
@@ -528,7 +532,6 @@ legend {
 .msg.player {
   padding: 8px 0 8px 18px;
   border-left: 2px solid var(--c-crimson);
-  font-style: italic;
   color: var(--c-vellum-dim);
 }
 .msg.player p { margin: 0; }
@@ -567,6 +570,9 @@ legend {
   float: none; font: inherit; padding: 0; margin: 0; color: inherit; text-shadow: none;
 }
 .backstage em { color: var(--c-gold); font-style: normal; }
+.backstage .voice { margin: 6px 0; }
+.backstage .voice p { display: inline; margin: 0; }
+.backstage .voice p + p::before { content: " "; }
 
 .turn { margin-top: 18px; }
 .turn-actions { display: flex; flex-direction: column; gap: 8px; }

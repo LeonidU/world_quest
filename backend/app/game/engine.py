@@ -7,6 +7,7 @@ Whether a new NPC appears is rolled here, in code; the director only shapes the 
 import asyncio
 import logging
 import random
+import re
 import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
@@ -18,6 +19,16 @@ from app.llm.adapter import LLM, LLMError
 from app.schemas_game import RoleKey
 
 log = logging.getLogger(__name__)
+
+
+def strip_speaker(text: str, name: str) -> str:
+    """Drop a leading "Name:" (or "**Name:**") that models like to put before a line."""
+    names = "|".join(re.escape(n) for n in {name, *name.split()[:1]} if n)
+    if not names:
+        return text.strip()
+    pattern = rf"^\s*(\*{{1,2}})?\s*(?:{names})\s*:\s*(?(1)\1)"
+    return re.sub(pattern, "", text, count=1, flags=re.IGNORECASE).strip()
+
 
 Char = dict[str, Any]
 LLMFactory = Callable[[RoleKey], LLM]
@@ -167,7 +178,8 @@ async def run_turn(
             system, msgs = prompts.voice_messages(
                 inp.world, c, inp.history, inp.action, str(plan.get("scene", "")), intent
             )
-            return c["name"], (await llm.complete(system, msgs, max_tokens=300)).strip()
+            text = await llm.complete(system, msgs, max_tokens=300)
+            return c["name"], strip_speaker(text, c["name"])
 
         results = await asyncio.gather(*(speak(c, i) for c, i in speakers), return_exceptions=True)
         for r in results:
