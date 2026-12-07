@@ -63,6 +63,7 @@ def to_out(us: UserSettings) -> SettingsOut:
                 kind=p["kind"],
                 base_url=p.get("baseUrl", ""),
                 api_key_hint=p.get("apiKeyHint"),
+                context_length=p.get("contextLength"),
             )
             for p in us.providers
         ],
@@ -82,6 +83,7 @@ def apply(us: UserSettings, data: SettingsIn) -> None:
             "baseUrl": normalize_base_url(p.kind, p.base_url),
             "apiKeyEnc": prev.get("apiKeyEnc"),
             "apiKeyHint": prev.get("apiKeyHint"),
+            "contextLength": p.context_length if p.kind == "ollama" else None,
         }
         if p.api_key and p.api_key.strip():
             key = p.api_key.strip()
@@ -134,4 +136,5 @@ def llm_for(us: UserSettings, role: RoleKey) -> LLM:
         api_key=stored_key(us, provider["id"]),
         model=model,
         temperature=binding.temperature,
+        context_length=provider.get("contextLength"),
     )

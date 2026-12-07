@@ -8,6 +8,7 @@ from app.llm.adapter import (
     is_openrouter,
     list_models,
     normalize_base_url,
+    ollama_version,
 )
 from app.schemas_game import ConnectionCheck, ProviderTestRequest, SettingsIn, SettingsOut
 
@@ -42,7 +43,12 @@ async def test_provider(
     base_url = normalize_base_url(p.kind, p.base_url)
     message = "Соединение есть"
     try:
+        if p.kind == "ollama":
+            version = await ollama_version(base_url, key)
+            message = f"Ollama {version} на связи" if version else "Ollama на связи"
         models = await list_models(p.kind, base_url, key)
+        if p.kind == "ollama" and not models:
+            message += ", но моделей пока нет: скачай хотя бы одну командой ollama pull"
         if p.kind == "openai-compatible" and is_openrouter(base_url):
             message += ", " + await check_openrouter_key(base_url, key)
     except LLMError as exc:

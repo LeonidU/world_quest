@@ -1203,7 +1203,8 @@
             "type": "string",
             "enum": [
               "openai-compatible",
-              "anthropic"
+              "anthropic",
+              "ollama"
             ],
             "title": "Kind"
           },
@@ -1212,6 +1213,19 @@
             "maxLength": 500,
             "title": "Baseurl",
             "default": ""
+          },
+          "contextLength": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 262144.0,
+                "minimum": 2048.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contextlength"
           },
           "apiKey": {
             "anyOf": [
@@ -1247,7 +1261,8 @@
             "type": "string",
             "enum": [
               "openai-compatible",
-              "anthropic"
+              "anthropic",
+              "ollama"
             ],
             "title": "Kind"
           },
@@ -1265,6 +1280,17 @@
               }
             ],
             "title": "Apikeyhint"
+          },
+          "contextLength": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contextlength"
           }
         },
         "type": "object",

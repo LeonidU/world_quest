@@ -147,6 +147,9 @@ export const PROVIDER_PRESETS: Record<string, { label: string; kind: ProviderKin
     baseUrl: "https://openrouter.ai/api/v1",
     model: "qwen/qwen4-35b-a3b",
   },
+  // From inside the backend's Docker container the host machine is host.docker.internal
+  // (docker-compose.yml maps it on Linux too). Without Docker: http://localhost:11434.
+  ollama: { label: "Ollama", kind: "ollama", baseUrl: "http://host.docker.internal:11434" },
   openai: { label: "OpenAI-совместимый", kind: "openai-compatible", baseUrl: "https://api.openai.com/v1" },
   anthropic: { label: "Anthropic", kind: "anthropic", baseUrl: "https://api.anthropic.com" },
 };
@@ -154,4 +157,8 @@ export const PROVIDER_PRESETS: Record<string, { label: string; kind: ProviderKin
 export const KIND_LABELS: Record<ProviderKind, string> = {
   "openai-compatible": "OpenAI-совместимый",
   anthropic: "Anthropic",
+  ollama: "Ollama (локальная)",
 };
+
+export const DEFAULT_OLLAMA_CONTEXT = 16384;
+export const OLLAMA_CONTEXT_CHOICES = [4096, 8192, 16384, 32768, 65536, 131072];

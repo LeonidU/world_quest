@@ -1,3 +1,5 @@
+import asyncio
+import contextlib
 import json
 import logging
 import random
@@ -297,6 +299,39 @@ def _sse(event: str, data: Any) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
 
 
+KEEPALIVE_SECONDS = 15.0
+
+
+async def _with_keepalive(
+    source: AsyncIterator[str], interval: float = KEEPALIVE_SECONDS
+) -> AsyncIterator[str]:
+    """Sends an SSE comment while a slow model thinks, so that nginx and the browser
+    do not take the silence for a dead connection (a local model can be quiet for minutes)."""
+    it = aiter(source)
+    pending: asyncio.Task[str] | None = None
+    try:
+        while True:
+            if pending is None:
+                pending = asyncio.ensure_future(anext(it))
+            done, _ = await asyncio.wait({pending}, timeout=interval)
+            if not done:
+                yield ": ping\n\n"
+                continue
+            task, pending = pending, None
+            try:
+                yield task.result()
+            except StopAsyncIteration:
+                return
+    finally:
+        if pending is not None:
+            pending.cancel()
+            with contextlib.suppress(BaseException):
+                await pending
+        aclose = getattr(it, "aclose", None)
+        if aclose is not None:
+            await aclose()
+
+
 def _stream(user_id: uuid.UUID, world_id: uuid.UUID, action: str | None) -> StreamingResponse:
     """Runs one turn and streams it. action=None rewrites the last narrator answer."""
 
@@ -396,7 +431,7 @@ def _stream(user_id: uuid.UUID, world_id: uuid.UUID, action: str | None) -> Stre
             yield _sse("error", {"message": "Сбой на сервере, подробности в логе бэкенда"})
 
     return StreamingResponse(
-        events(),
+        _with_keepalive(events()),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

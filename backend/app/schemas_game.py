@@ -91,7 +91,7 @@ class GenerateCharacterRequest(CamelModel):
 
 # ---------- Settings ----------
 
-ProviderKind = Literal["openai-compatible", "anthropic"]
+ProviderKind = Literal["openai-compatible", "anthropic", "ollama"]
 RoleKey = Literal["director", "narrator", "npc_voice", "npc_cards"]
 ROLE_KEYS: tuple[RoleKey, ...] = ("director", "narrator", "npc_voice", "npc_cards")
 
@@ -102,6 +102,8 @@ class ProviderOut(CamelModel):
     kind: ProviderKind
     base_url: str
     api_key_hint: str | None = None
+    # Ollama only: the context window sent with every request (options.num_ctx).
+    context_length: int | None = None
 
 
 class ProviderIn(CamelModel):
@@ -109,6 +111,7 @@ class ProviderIn(CamelModel):
     name: str = Field(default="", max_length=120)
     kind: ProviderKind
     base_url: str = Field(default="", max_length=500)
+    context_length: int | None = Field(default=None, ge=2048, le=262144)
     # Write-only. Empty or missing keeps the stored key.
     api_key: str | None = Field(default=None, max_length=500)
 
