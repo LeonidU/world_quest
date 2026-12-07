@@ -351,6 +351,58 @@
           }
         }
       },
+      "put": {
+        "tags": [
+          "worlds"
+        ],
+        "summary": "Update World",
+        "description": "Edits a world, also one that is being played.\n\nPersona, description and lorebook are read from the world on every turn, so they apply\nfrom the next turn on. The initial companions are copied into the playthrough when it\nstarts, so their changes are carried over here: an edited card is updated wherever the\ncharacter is now, a new companion joins the party, a removed one leaves the story.\nThe opening scene changes only after a restart; the chronicle is never rewritten.",
+        "operationId": "update_world",
+        "parameters": [
+          {
+            "name": "world_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "World Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorldDraft"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorldOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [
           "worlds"
@@ -497,6 +549,69 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CompanionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/worlds/{world_id}/campaign/characters/{character_id}": {
+      "put": {
+        "tags": [
+          "worlds"
+        ],
+        "summary": "Update Character",
+        "description": "Edits the card of a companion or of a character met on the way.\n\nThe new card is used from the next turn. For an initial companion the world's own\ncard is updated too, so the edit survives later edits of the world.",
+        "operationId": "update_character",
+        "parameters": [
+          {
+            "name": "world_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "World Id"
+            }
+          },
+          {
+            "name": "character_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Character Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Character"
               }
             }
           }

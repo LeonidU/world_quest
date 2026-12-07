@@ -45,6 +45,7 @@ export function HomePage() {
                 </p>
                 <div className="row">
                   <Link to={`/worlds/${w.id}/play`} className="btn">Войти в мир</Link>
+                  <Link to={`/worlds/${w.id}/edit?from=list`} className="btn ghost">Править</Link>
                   <button
                     className="ghost"
                     onClick={() => {

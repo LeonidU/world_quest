@@ -398,6 +398,21 @@ a.btn {
   color: var(--c-vellum);
 }
 a.btn:hover { color: var(--c-vellum); filter: brightness(1.12); border-color: var(--c-gold-bright); }
+/* Links styled as the quiet secondary button */
+a.btn.ghost {
+  background: none;
+  box-shadow: none;
+  color: var(--c-gold);
+  border: 1px solid var(--border);
+  padding: 4px 10px;
+  font-size: 0.95rem;
+}
+a.btn.ghost:hover { color: var(--c-gold-bright); border-color: rgba(194, 154, 75, 0.5); filter: none; }
+.game-actions { display: flex; gap: 10px; align-items: center; }
+.form-intro { font-style: italic; margin: 0 0 12px; }
+.card-edit label { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.card-edit input, .card-edit textarea { width: 100%; box-sizing: border-box; }
+.card-edit .row { margin-top: 10px; }
 
 .grow { flex: 1; min-width: 0; }
 .content.wide { max-width: 1280px; }

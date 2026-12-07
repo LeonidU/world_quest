@@ -31,6 +31,8 @@ const worldPath = (worldId: string) => ({ params: { path: { world_id: worldId } 
 export const listWorlds = () => unwrap<World[]>(api.GET("/api/worlds"));
 export const getWorld = (id: string) => unwrap<World>(api.GET("/api/worlds/{world_id}", worldPath(id)));
 export const createWorld = (draft: WorldDraft) => unwrap<World>(api.POST("/api/worlds", { body: draft }));
+export const updateWorld = (id: string, draft: WorldDraft) =>
+  unwrap<World>(api.PUT("/api/worlds/{world_id}", { ...worldPath(id), body: draft }));
 export const deleteWorld = (id: string) => unwrap<void>(api.DELETE("/api/worlds/{world_id}", worldPath(id)));
 
 /* ---------- Campaign ---------- */
@@ -44,6 +46,15 @@ export const restartCampaign = (worldId: string) =>
 export const setCompanion = (worldId: string, characterId: string, join: boolean) =>
   unwrap<Campaign>(
     api.POST("/api/worlds/{world_id}/campaign/companions", { ...worldPath(worldId), body: { characterId, join } }),
+  );
+
+/** Rewrites the card of a companion or of someone met on the way; used from the next turn. */
+export const updateCharacter = (worldId: string, card: Character) =>
+  unwrap<Campaign>(
+    api.PUT("/api/worlds/{world_id}/campaign/characters/{character_id}", {
+      params: { path: { world_id: worldId, character_id: card.id } },
+      body: card,
+    }),
   );
 
 export type TurnEvent =
