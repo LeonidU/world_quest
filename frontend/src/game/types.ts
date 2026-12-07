@@ -80,7 +80,7 @@ export type Campaign = {
   encountered: Character[];
 };
 
-export type ProviderKind = "openai-compatible" | "anthropic" | "ollama";
+export type ProviderKind = "openai-compatible" | "anthropic" | "ollama" | "llamacpp";
 
 export type Provider = {
   id: string;

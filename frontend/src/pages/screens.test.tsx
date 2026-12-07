@@ -138,6 +138,14 @@ async function fakeServer(input: RequestInfo | URL, init?: RequestInit): Promise
   }
   if (key === "GET /api/settings") return json(db.settings);
   if (key === "POST /api/settings/test-provider") {
+    if (JSON.parse(body!).provider.kind === "llamacpp") {
+      return json({
+        ok: true,
+        message: "llama-server на связи, контекст 16384 токенов",
+        models: ["qwen4-8b-q4_k_m.gguf"],
+        baseUrl: "http://host.docker.internal:9931",
+      });
+    }
     return json({
       ok: true,
       message: "Соединение есть, ключ принят",
@@ -310,6 +318,21 @@ describe("settings", () => {
     expect(sent.roles.narrator.model).toBe("deepseek-flash");
     expect(sent.roles.npc_cards.providerId).toBe(sent.providers[0].id);
     expect(JSON.stringify({ ...localStorage })).not.toContain("sk-secret");
+  });
+
+  it("adds llama.cpp, checks it at once and takes its model", async () => {
+    renderApp("/settings");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "+ llama.cpp" }));
+    expect(screen.getByDisplayValue("http://host.docker.internal:9931")).toBeInTheDocument();
+    expect(screen.getByLabelText("Ключ API провайдера 1")).toHaveAttribute("placeholder", "только если запущен с --api-key");
+    expect(await screen.findByText(/llama-server на связи, контекст 16384 токенов/)).toBeInTheDocument();
+    expect(screen.getByText("Как подключить llama.cpp (llama-server)")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+    expect(await screen.findByText("Сохранено")).toBeInTheDocument();
+    const sent = JSON.parse(db.lastSettingsBody);
+    expect(sent.providers[0].kind).toBe("llamacpp");
+    expect(sent.roles.narrator.model).toBe("qwen4-8b-q4_k_m.gguf");
   });
 
   it("adds OpenRouter, trims a pasted endpoint and flags an unknown model", async () => {

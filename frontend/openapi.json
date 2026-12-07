@@ -1204,7 +1204,8 @@
             "enum": [
               "openai-compatible",
               "anthropic",
-              "ollama"
+              "ollama",
+              "llamacpp"
             ],
             "title": "Kind"
           },
@@ -1262,7 +1263,8 @@
             "enum": [
               "openai-compatible",
               "anthropic",
-              "ollama"
+              "ollama",
+              "llamacpp"
             ],
             "title": "Kind"
           },

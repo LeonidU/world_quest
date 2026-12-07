@@ -91,7 +91,7 @@ class GenerateCharacterRequest(CamelModel):
 
 # ---------- Settings ----------
 
-ProviderKind = Literal["openai-compatible", "anthropic", "ollama"]
+ProviderKind = Literal["openai-compatible", "anthropic", "ollama", "llamacpp"]
 RoleKey = Literal["director", "narrator", "npc_voice", "npc_cards"]
 ROLE_KEYS: tuple[RoleKey, ...] = ("director", "narrator", "npc_voice", "npc_cards")
 
