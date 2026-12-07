@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     max_npc_speakers: int = 2  # NPC voices generated per turn
     history_messages: int = 30  # recent messages the LLM roles see
     llm_timeout_seconds: float = 120.0
+    # Local models load and read long prompts slowly; this is the wait for a single answer.
+    ollama_timeout_seconds: float = 600.0
 
 
 @lru_cache

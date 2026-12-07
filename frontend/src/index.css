@@ -679,3 +679,23 @@ input[type="range"] { padding: 0; box-shadow: none; border: 0; background: none;
 .line-editor textarea { width: 100%; box-sizing: border-box; resize: vertical; }
 .line-editor .hint { margin: 0; }
 .line-editor .row { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ---------- Ollama ---------- */
+.ollama-help {
+  margin: 0 0 14px;
+  padding: 10px 16px;
+  border-left: 2px solid var(--c-gold);
+  background: rgba(0, 0, 0, 0.2);
+}
+.ollama-help summary { cursor: pointer; color: var(--c-gold); font-style: italic; }
+.ollama-help summary:hover { color: var(--c-gold-bright); }
+.ollama-help ol { margin: 10px 0 4px; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; }
+.ollama-help code, .provider-note code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 0.88em;
+  padding: 1px 5px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--border);
+  word-break: break-word;
+}
+.provider-note { margin: 0; align-self: end; }

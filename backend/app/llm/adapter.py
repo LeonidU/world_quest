@@ -1,6 +1,7 @@
 """Thin LLM adapter: one interface over OpenAI-compatible APIs and Anthropic.
 
-OpenAI-compatible covers OpenAI, DeepSeek, OpenRouter, Ollama, LM Studio and the like.
+OpenAI-compatible covers OpenAI, DeepSeek, OpenRouter, LM Studio and the like. Ollama has
+its own kind: its native API lets us set the context window per request (see ollama.py).
 """
 
 import json
@@ -15,8 +16,9 @@ import httpx
 import openai
 
 from app.config import get_settings
+from app.llm.ollama import DEFAULT_CONTEXT_LENGTH, OllamaClient, OllamaError
 
-ProviderKind = Literal["openai-compatible", "anthropic"]
+ProviderKind = Literal["openai-compatible", "anthropic", "ollama"]
 Role = Literal["user", "assistant"]
 
 
@@ -55,6 +57,12 @@ def _as_dicts(messages: list[ChatMessage]) -> list[Any]:
 # People paste the full endpoint from provider docs; the SDKs add these paths themselves.
 _OPENAI_SUFFIXES = ("/chat/completions", "/completions", "/responses", "/models")
 _ANTHROPIC_SUFFIXES = ("/v1/messages", "/messages", "/v1/models", "/models", "/v1")
+_OLLAMA_SUFFIXES = (*_OPENAI_SUFFIXES, "/api/chat", "/api/generate", "/api/tags", "/api", "/v1")
+_SUFFIXES: dict[str, tuple[str, ...]] = {
+    "openai-compatible": _OPENAI_SUFFIXES,
+    "anthropic": _ANTHROPIC_SUFFIXES,
+    "ollama": _OLLAMA_SUFFIXES,
+}
 
 
 def normalize_base_url(kind: ProviderKind, url: str) -> str:
@@ -68,8 +76,9 @@ def normalize_base_url(kind: ProviderKind, url: str) -> str:
     if "://" not in url:
         host = url.split("/", 1)[0].split(":", 1)[0].lower()
         local = host in ("localhost", "host.docker.internal") or host.startswith("127.")
-        url = ("http://" if local else "https://") + url
-    suffixes = _ANTHROPIC_SUFFIXES if kind == "anthropic" else _OPENAI_SUFFIXES
+        # A local Ollama almost never has TLS, wherever it runs.
+        url = ("http://" if local or kind == "ollama" else "https://") + url
+    suffixes = _SUFFIXES[kind]
     changed = True
     while changed:
         changed = False
@@ -132,17 +141,29 @@ class LLM:
     themselves, so temperature is only sent to OpenAI-compatible APIs."""
 
     def __init__(
-        self, kind: ProviderKind, base_url: str, api_key: str, model: str, temperature: float
+        self,
+        kind: ProviderKind,
+        base_url: str,
+        api_key: str,
+        model: str,
+        temperature: float,
+        context_length: int | None = None,
     ) -> None:
         base_url = normalize_base_url(kind, base_url)
         self.kind = kind
         self.model = model
         self.temperature = temperature
+        self.context_length = context_length or DEFAULT_CONTEXT_LENGTH
         self.openrouter = kind == "openai-compatible" and is_openrouter(base_url)
         timeout = get_settings().llm_timeout_seconds
         self._openai: openai.AsyncOpenAI | None = None
         self._anthropic: anthropic.AsyncAnthropic | None = None
-        if kind == "anthropic":
+        self._ollama: OllamaClient | None = None
+        if kind == "ollama":
+            self._ollama = OllamaClient(
+                base_url, api_key, timeout=get_settings().ollama_timeout_seconds
+            )
+        elif kind == "anthropic":
             self._anthropic = anthropic.AsyncAnthropic(
                 api_key=api_key, base_url=base_url or None, timeout=timeout, max_retries=1
             )
@@ -188,6 +209,19 @@ class LLM:
             return [{"extra_body": {"reasoning": {"effort": "none"}}}]
         return []
 
+    def _ollama_body(
+        self, system: str, msgs: list[ChatMessage], max_tokens: int, *, json_mode: bool
+    ) -> dict[str, Any]:
+        return OllamaClient.body(
+            self.model,
+            [{"role": "system", "content": system}, *_as_dicts(msgs)],
+            temperature=self.temperature,
+            max_tokens=max_tokens,
+            context_length=self.context_length,
+            json_mode=json_mode,
+            stream=False,
+        )
+
     async def complete(
         self,
         system: str,
@@ -197,6 +231,13 @@ class LLM:
         json_mode: bool = False,
     ) -> str:
         msgs = _normalise(messages)
+        if self._ollama is not None:
+            try:
+                return await self._ollama.chat(
+                    self._ollama_body(system, msgs, max_tokens, json_mode=json_mode)
+                )
+            except OllamaError as exc:
+                raise LLMError(str(exc)) from exc
         try:
             if self._anthropic is not None:
                 resp = await self._anthropic.messages.create(
@@ -241,6 +282,15 @@ class LLM:
         self, system: str, messages: list[ChatMessage], *, max_tokens: int = 1500
     ) -> AsyncIterator[str]:
         msgs = _normalise(messages)
+        if self._ollama is not None:
+            try:
+                async for text in self._ollama.chat_stream(
+                    self._ollama_body(system, msgs, max_tokens, json_mode=False)
+                ):
+                    yield text
+            except OllamaError as exc:
+                raise LLMError(str(exc)) from exc
+            return
         try:
             if self._anthropic is not None:
                 async with self._anthropic.messages.stream(
@@ -282,6 +332,11 @@ class LLM:
 async def list_models(kind: ProviderKind, base_url: str, api_key: str) -> list[str]:
     timeout = 20.0
     base_url = normalize_base_url(kind, base_url)
+    if kind == "ollama":
+        try:
+            return await OllamaClient(base_url, api_key, timeout=timeout).list_models()
+        except OllamaError as exc:
+            raise LLMError(str(exc)) from exc
     try:
         if kind == "anthropic":
             a = anthropic.AsyncAnthropic(
@@ -322,6 +377,15 @@ async def check_openrouter_key(base_url: str, api_key: str) -> str:
     if isinstance(remaining, int | float):
         return f"ключ принят, остаток лимита ключа ${remaining:.2f}"
     return "ключ принят"
+
+
+async def ollama_version(base_url: str, api_key: str) -> str:
+    try:
+        return await OllamaClient(
+            normalize_base_url("ollama", base_url), api_key, timeout=20.0
+        ).version()
+    except OllamaError as exc:
+        raise LLMError(str(exc)) from exc
 
 
 _OPENROUTER_HEADERS = {"X-Title": "World Quest"}

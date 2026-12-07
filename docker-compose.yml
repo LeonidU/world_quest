@@ -25,6 +25,11 @@ services:
       WQ_SECRET_KEY: ${WQ_SECRET_KEY:-}
     volumes:
       - backend-data:/app/data
+    # Lets the backend reach services on your machine, such as a local Ollama, at
+    # http://host.docker.internal:11434. Docker Desktop has this name built in; on Linux
+    # this line adds it (Ollama must then listen beyond 127.0.0.1: OLLAMA_HOST=0.0.0.0:11434).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       db:
         condition: service_healthy

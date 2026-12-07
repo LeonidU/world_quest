@@ -510,12 +510,14 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "openai-compatible" | "anthropic";
+            kind: "openai-compatible" | "anthropic" | "ollama";
             /**
              * Baseurl
              * @default
              */
             baseUrl: string;
+            /** Contextlength */
+            contextLength?: number | null;
             /** Apikey */
             apiKey?: string | null;
         };
@@ -529,11 +531,13 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "openai-compatible" | "anthropic";
+            kind: "openai-compatible" | "anthropic" | "ollama";
             /** Baseurl */
             baseUrl: string;
             /** Apikeyhint */
             apiKeyHint?: string | null;
+            /** Contextlength */
+            contextLength?: number | null;
         };
         /** ProviderTestRequest */
         ProviderTestRequest: {

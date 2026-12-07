@@ -80,7 +80,7 @@ export type Campaign = {
   encountered: Character[];
 };
 
-export type ProviderKind = "openai-compatible" | "anthropic";
+export type ProviderKind = "openai-compatible" | "anthropic" | "ollama";
 
 export type Provider = {
   id: string;
@@ -89,6 +89,8 @@ export type Provider = {
   baseUrl: string;
   /** The key itself is write-only; the server only ever returns its last characters. */
   apiKeyHint: string | null;
+  /** Ollama only: context window in tokens sent with every request; empty means 16384. */
+  contextLength?: number | null;
 };
 
 export type ProviderInput = Omit<Provider, "apiKeyHint"> & { apiKey?: string };
