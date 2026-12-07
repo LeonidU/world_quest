@@ -510,7 +510,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "openai-compatible" | "anthropic" | "ollama";
+            kind: "openai-compatible" | "anthropic" | "ollama" | "llamacpp";
             /**
              * Baseurl
              * @default
@@ -531,7 +531,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "openai-compatible" | "anthropic" | "ollama";
+            kind: "openai-compatible" | "anthropic" | "ollama" | "llamacpp";
             /** Baseurl */
             baseUrl: string;
             /** Apikeyhint */

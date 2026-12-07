@@ -150,6 +150,9 @@ export const PROVIDER_PRESETS: Record<string, { label: string; kind: ProviderKin
   // From inside the backend's Docker container the host machine is host.docker.internal
   // (docker-compose.yml maps it on Linux too). Without Docker: http://localhost:11434.
   ollama: { label: "Ollama", kind: "ollama", baseUrl: "http://host.docker.internal:11434" },
+  // llama-server listens on 9931 since llama.cpp 0.7.0 (8080 before, which clashes with
+  // World Quest's own port in Docker). Without Docker: http://localhost:9931.
+  llamacpp: { label: "llama.cpp", kind: "llamacpp", baseUrl: "http://host.docker.internal:9931" },
   openai: { label: "OpenAI-совместимый", kind: "openai-compatible", baseUrl: "https://api.openai.com/v1" },
   anthropic: { label: "Anthropic", kind: "anthropic", baseUrl: "https://api.anthropic.com" },
 };
@@ -158,7 +161,11 @@ export const KIND_LABELS: Record<ProviderKind, string> = {
   "openai-compatible": "OpenAI-совместимый",
   anthropic: "Anthropic",
   ollama: "Ollama (локальная)",
+  llamacpp: "llama.cpp (llama-server)",
 };
 
 export const DEFAULT_OLLAMA_CONTEXT = 16384;
 export const OLLAMA_CONTEXT_CHOICES = [4096, 8192, 16384, 32768, 65536, 131072];
+
+/** Local servers need no key and cost nothing to ask, so their models are fetched at once. */
+export const isLocalKind = (kind: ProviderKind) => kind === "ollama" || kind === "llamacpp";

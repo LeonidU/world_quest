@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import {
   DEFAULT_OLLAMA_CONTEXT,
   KIND_LABELS,
+  isLocalKind,
   newId,
   OLLAMA_CONTEXT_CHOICES,
   PROVIDER_PRESETS,
@@ -47,13 +48,19 @@ export function SettingsPage() {
 }
 
 const keyPlaceholder = (p: { baseUrl: string; kind: ProviderKind }) =>
-  p.kind === "ollama" ? "не нужен для своей Ollama" : p.baseUrl.includes("openrouter.ai") ? "sk-or-…" : "sk-…";
+  p.kind === "ollama"
+    ? "не нужен для своей Ollama"
+    : p.kind === "llamacpp"
+      ? "только если запущен с --api-key"
+      : p.baseUrl.includes("openrouter.ai")
+        ? "sk-or-…"
+        : "sk-…";
 
 const formatTokens = (n: number) => (n >= 1024 ? `${Math.round(n / 1024)}k` : String(n));
 
 function OllamaHelp() {
   return (
-    <details className="ollama-help">
+    <details className="local-help">
       <summary>Как подключить локальную Ollama</summary>
       <ol>
         <li>
@@ -77,6 +84,42 @@ function OllamaHelp() {
         <li>
           Контекст — сколько токенов модель видит за раз: описание мира, карточки и последние ходы. Мало
           контекста — модель забывает начало, много — нужно больше видеопамяти. 16k — разумное начало.
+        </li>
+      </ol>
+    </details>
+  );
+}
+
+function LlamaCppHelp() {
+  return (
+    <details className="local-help">
+      <summary>Как подключить llama.cpp (llama-server)</summary>
+      <ol>
+        <li>
+          Запусти сервер с моделью в формате GGUF:{" "}
+          <code>llama-server -m путь/к/модели.gguf -c 16384 --host 0.0.0.0 --port 9931</code>. Модель можно сразу
+          скачать с Hugging Face: <code>-hf автор/репозиторий:Q4_K_M</code> вместо <code>-m</code>. Для повествования
+          на русском бери модель от 7–8B и больше.
+        </li>
+        <li>
+          Если World Quest запущен через Docker, оставь адрес <code>http://host.docker.internal:9931</code>. Без
+          Docker (dev-режим) пиши <code>http://localhost:9931</code>.
+        </li>
+        <li>
+          <code>--host 0.0.0.0</code> нужен, чтобы сервер был виден из контейнера: по умолчанию llama-server слушает
+          только 127.0.0.1. Порт 9931 стоит закрыть файрволом от внешней сети.
+        </li>
+        <li>
+          Порт задай явно. В новых сборках (с октября 2026) он по умолчанию 9931, в старых 8080, а 8080 на твоём
+          компьютере уже занят самим World Quest.
+        </li>
+        <li>
+          Контекст задаётся только при запуске, ключом <code>-c</code>: здесь его не поменять. «Проверить
+          соединение» покажет, сколько вышло. 16k — разумное начало.
+        </li>
+        <li>
+          Если на сервере одна модель, её имя подставится в роли само. Чтобы выбирать из нескольких, запусти{" "}
+          <code>llama-server --models-dir папка_с_gguf</code>: он подгружает модели по запросу.
         </li>
       </ol>
     </details>
@@ -138,8 +181,8 @@ function SettingsForm({ initial }: { initial: Settings }) {
       if (!roles.narrator.providerId) roles.narrator = { ...roles.narrator, providerId: id, model: preset.model ?? "" };
       return { providers: [...f.providers, provider], roles };
     });
-    // A local Ollama needs no key, so its models can be fetched right away.
-    if (preset.kind === "ollama") void check(provider);
+    // A local server needs no key, so its models can be fetched right away.
+    if (isLocalKind(preset.kind)) void check(provider);
   };
   const removeProvider = (id: string) =>
     touch((f) => {
@@ -148,10 +191,10 @@ function SettingsForm({ initial }: { initial: Settings }) {
       return { providers: f.providers.filter((p) => p.id !== id), roles };
     });
 
-  // Saved Ollama providers: fetch their model lists on opening, it costs nothing.
+  // Saved local providers: fetch their model lists on opening, it costs nothing.
   useEffect(() => {
     const timer = setTimeout(() => {
-      for (const p of initial.providers) if (p.kind === "ollama") void check({ ...p, apiKey: "" });
+      for (const p of initial.providers) if (isLocalKind(p.kind)) void check({ ...p, apiKey: "" });
     }, 0);
     return () => clearTimeout(timer);
     // Once, on opening; the timer keeps React's double effect run in dev from checking twice.
@@ -193,15 +236,17 @@ function SettingsForm({ initial }: { initial: Settings }) {
             <button type="button" className="ghost" onClick={() => addProvider("deepseek")}>+ DeepSeek</button>
             <button type="button" className="ghost" onClick={() => addProvider("openrouter")}>+ OpenRouter</button>
             <button type="button" className="ghost" onClick={() => addProvider("ollama")}>+ Ollama</button>
+            <button type="button" className="ghost" onClick={() => addProvider("llamacpp")}>+ llama.cpp</button>
             <button type="button" className="ghost" onClick={() => addProvider("openai")}>+ OpenAI-совместимый</button>
             <button type="button" className="ghost" onClick={() => addProvider("anthropic")}>+ Anthropic</button>
           </div>
           <p className="muted hint">
-            OpenAI-совместимый адрес подходит для OpenAI, OpenRouter, DeepSeek и LM Studio. Для Ollama есть свой тип. Адрес
+            OpenAI-совместимый адрес подходит для OpenAI, OpenRouter, DeepSeek и LM Studio. Для Ollama и llama.cpp есть свои типы. Адрес
             нужен базовый, например https://openrouter.ai/api/v1; если вставить полный путь с /chat/completions,
             лишнее отрежется само. Модели OpenRouter называются как на их сайте: qwen/qwen4-35b-a3b.
           </p>
           {form.providers.some((p) => p.kind === "ollama") && <OllamaHelp />}
+          {form.providers.some((p) => p.kind === "llamacpp") && <LlamaCppHelp />}
           {form.providers.length === 0 && <p className="muted empty">Пока ни одного провайдера. Добавь хотя бы один.</p>}
           {form.providers.map((p, i) => {
             const c = checks[p.id];
@@ -227,7 +272,7 @@ function SettingsForm({ initial }: { initial: Settings }) {
                     <input value={p.baseUrl} onChange={(e) => updateProvider(p.id, { baseUrl: e.target.value })} />
                   </label>
                   <label>
-                    {p.kind === "ollama" ? "Ключ API (не обязателен)" : "Ключ API"}
+                    {isLocalKind(p.kind) ? "Ключ API (не обязателен)" : "Ключ API"}
                     <input
                       type="password"
                       autoComplete="off"
@@ -260,6 +305,12 @@ function SettingsForm({ initial }: { initial: Settings }) {
                       начало: описание мира и карточки героев.
                     </p>
                   </div>
+                )}
+                {p.kind === "llamacpp" && (
+                  <p className="muted hint provider-note">
+                    Размер контекста задаётся при запуске llama-server ключом <code>-c</code>; проверка соединения
+                    покажет, сколько у него сейчас.
+                  </p>
                 )}
                 <div className="row">
                   <button type="button" className="ghost" disabled={c === "pending"} onClick={() => check(p)}>

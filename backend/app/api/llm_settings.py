@@ -2,11 +2,13 @@ from fastapi import APIRouter
 
 from app.api.deps import CurrentUser, DbSession
 from app.game import llm_settings
+from app.llm import llamacpp
 from app.llm.adapter import (
     LLMError,
     check_openrouter_key,
     is_openrouter,
     list_models,
+    llamacpp_info,
     normalize_base_url,
     ollama_version,
 )
@@ -43,6 +45,12 @@ async def test_provider(
     base_url = normalize_base_url(p.kind, p.base_url)
     message = "Соединение есть"
     try:
+        if p.kind == "llamacpp":
+            info = await llamacpp_info(base_url, key)
+            message = "llama-server на связи"
+            if info.build:
+                message += f" (сборка {info.build})"
+            message += llamacpp.context_note(info.n_ctx)
         if p.kind == "ollama":
             version = await ollama_version(base_url, key)
             message = f"Ollama {version} на связи" if version else "Ollama на связи"

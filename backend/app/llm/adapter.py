@@ -2,6 +2,8 @@
 
 OpenAI-compatible covers OpenAI, DeepSeek, OpenRouter, LM Studio and the like. Ollama has
 its own kind: its native API lets us set the context window per request (see ollama.py).
+llama.cpp (llama-server) has its own kind too: chat goes through its /v1 API, but it needs
+a long timeout, thinking switched off and its own error texts (see llamacpp.py).
 """
 
 import json
@@ -16,9 +18,10 @@ import httpx
 import openai
 
 from app.config import get_settings
+from app.llm import llamacpp
 from app.llm.ollama import DEFAULT_CONTEXT_LENGTH, OllamaClient, OllamaError
 
-ProviderKind = Literal["openai-compatible", "anthropic", "ollama"]
+ProviderKind = Literal["openai-compatible", "anthropic", "ollama", "llamacpp"]
 Role = Literal["user", "assistant"]
 
 
@@ -58,11 +61,15 @@ def _as_dicts(messages: list[ChatMessage]) -> list[Any]:
 _OPENAI_SUFFIXES = ("/chat/completions", "/completions", "/responses", "/models")
 _ANTHROPIC_SUFFIXES = ("/v1/messages", "/messages", "/v1/models", "/models", "/v1")
 _OLLAMA_SUFFIXES = (*_OPENAI_SUFFIXES, "/api/chat", "/api/generate", "/api/tags", "/api", "/v1")
+# llama-server is stored without /v1: its own /health and /props live at the root.
+_LLAMACPP_SUFFIXES = (*_OPENAI_SUFFIXES, "/completion", "/health", "/props", "/v1")
 _SUFFIXES: dict[str, tuple[str, ...]] = {
     "openai-compatible": _OPENAI_SUFFIXES,
     "anthropic": _ANTHROPIC_SUFFIXES,
     "ollama": _OLLAMA_SUFFIXES,
+    "llamacpp": _LLAMACPP_SUFFIXES,
 }
+_LOCAL_KINDS = ("ollama", "llamacpp")
 
 
 def normalize_base_url(kind: ProviderKind, url: str) -> str:
@@ -76,8 +83,8 @@ def normalize_base_url(kind: ProviderKind, url: str) -> str:
     if "://" not in url:
         host = url.split("/", 1)[0].split(":", 1)[0].lower()
         local = host in ("localhost", "host.docker.internal") or host.startswith("127.")
-        # A local Ollama almost never has TLS, wherever it runs.
-        url = ("http://" if local or kind == "ollama" else "https://") + url
+        # A local Ollama or llama-server almost never has TLS, wherever it runs.
+        url = ("http://" if local or kind in _LOCAL_KINDS else "https://") + url
     suffixes = _SUFFIXES[kind]
     changed = True
     while changed:
@@ -106,13 +113,22 @@ def _provider_message(exc: Exception) -> str:
     return str(getattr(exc, "message", exc)).strip()
 
 
-def _describe(exc: Exception) -> str:
+def _describe(exc: Exception, kind: ProviderKind = "openai-compatible", base_url: str = "") -> str:
+    if kind == "llamacpp":
+        if isinstance(exc, openai.APITimeoutError):
+            return llamacpp.timeout_text(get_settings().llamacpp_timeout_seconds)
+        if isinstance(exc, openai.APIConnectionError):
+            return llamacpp.connect_hint(base_url)
     if isinstance(exc, openai.APIConnectionError | anthropic.APIConnectionError):
         return "не удалось соединиться с провайдером: проверь адрес API и интернет"
     if not isinstance(exc, openai.APIStatusError | anthropic.APIStatusError):
         return str(exc)[:300]
     status = exc.status_code
     detail = _provider_message(exc)
+    if kind == "llamacpp":
+        own = llamacpp.describe_status(status, detail)
+        if own:
+            return own[:400]
     if status == 401:
         text = "провайдер не принял ключ API (401): проверь ключ"
     elif status == 402:
@@ -151,6 +167,7 @@ class LLM:
     ) -> None:
         base_url = normalize_base_url(kind, base_url)
         self.kind = kind
+        self.base_url = base_url
         self.model = model
         self.temperature = temperature
         self.context_length = context_length or DEFAULT_CONTEXT_LENGTH
@@ -166,6 +183,16 @@ class LLM:
         elif kind == "anthropic":
             self._anthropic = anthropic.AsyncAnthropic(
                 api_key=api_key, base_url=base_url or None, timeout=timeout, max_retries=1
+            )
+        elif kind == "llamacpp":
+            # A local model can take minutes to load and to read a long prompt; only the
+            # connection itself has a short timeout. No retries: a retry would queue a
+            # second copy of the same slow request on the server.
+            self._openai = openai.AsyncOpenAI(
+                api_key=api_key or "no-key",
+                base_url=base_url + "/v1",
+                timeout=openai.Timeout(get_settings().llamacpp_timeout_seconds, connect=10.0),
+                max_retries=0,
             )
         else:
             self._openai = openai.AsyncOpenAI(
@@ -207,6 +234,18 @@ class LLM:
         # and are retried without it.
         if self.openrouter:
             return [{"extra_body": {"reasoning": {"effort": "none"}}}]
+        if self.kind == "llamacpp":
+            # enable_thinking is read by the chat templates of Qwen and the like;
+            # reasoning_effort "none" is llama-server's own switch. Unknown to a template,
+            # they are simply ignored.
+            return [
+                {
+                    "extra_body": {
+                        "chat_template_kwargs": {"enable_thinking": False},
+                        "reasoning_effort": "none",
+                    }
+                }
+            ]
         return []
 
     def _ollama_body(
@@ -270,7 +309,7 @@ class LLM:
                 )
             return content
         except _API_ERRORS as exc:
-            raise LLMError(_describe(exc)) from exc
+            raise LLMError(_describe(exc, self.kind, self.base_url)) from exc
 
     async def complete_json(
         self, system: str, messages: list[ChatMessage], *, max_tokens: int = 1024
@@ -326,7 +365,7 @@ class LLM:
                     "у «думающих» моделей). Попробуй другую модель"
                 )
         except _API_ERRORS as exc:
-            raise LLMError(_describe(exc)) from exc
+            raise LLMError(_describe(exc, self.kind, self.base_url)) from exc
 
 
 async def list_models(kind: ProviderKind, base_url: str, api_key: str) -> list[str]:
@@ -343,12 +382,18 @@ async def list_models(kind: ProviderKind, base_url: str, api_key: str) -> list[s
                 api_key=api_key, base_url=base_url or None, timeout=timeout
             )
             return [m.id async for m in a.models.list(limit=100)]
+        if kind == "llamacpp":
+            o = openai.AsyncOpenAI(
+                api_key=api_key or "no-key", base_url=base_url + "/v1", timeout=timeout
+            )
+            # One model in a single-model server; every known model in router mode.
+            return [m.id async for m in o.models.list()]
         o = openai.AsyncOpenAI(
             api_key=api_key or "none", base_url=base_url or None, timeout=timeout
         )
         return sorted([m.id async for m in o.models.list()])
     except _API_ERRORS as exc:
-        raise LLMError(_describe(exc)) from exc
+        raise LLMError(_describe(exc, kind, base_url)) from exc
 
 
 async def check_openrouter_key(base_url: str, api_key: str) -> str:
@@ -385,6 +430,15 @@ async def ollama_version(base_url: str, api_key: str) -> str:
             normalize_base_url("ollama", base_url), api_key, timeout=20.0
         ).version()
     except OllamaError as exc:
+        raise LLMError(str(exc)) from exc
+
+
+async def llamacpp_info(base_url: str, api_key: str) -> llamacpp.ServerInfo:
+    try:
+        return await llamacpp.LlamaCppClient(
+            normalize_base_url("llamacpp", base_url), api_key
+        ).info()
+    except llamacpp.LlamaCppError as exc:
         raise LLMError(str(exc)) from exc
 
 
