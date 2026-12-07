@@ -154,7 +154,17 @@ export interface paths {
         };
         /** Get World */
         get: operations["get_world"];
-        put?: never;
+        /**
+         * Update World
+         * @description Edits a world, also one that is being played.
+         *
+         *     Persona, description and lorebook are read from the world on every turn, so they apply
+         *     from the next turn on. The initial companions are copied into the playthrough when it
+         *     starts, so their changes are carried over here: an edited card is updated wherever the
+         *     character is now, a new companion joins the party, a removed one leaves the story.
+         *     The opening scene changes only after a restart; the chronicle is never rewritten.
+         */
+        put: operations["update_world"];
         post?: never;
         /** Delete World */
         delete: operations["delete_world"];
@@ -208,6 +218,29 @@ export interface paths {
         put?: never;
         /** Set Companion */
         post: operations["set_companion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/worlds/{world_id}/campaign/characters/{character_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Character
+         * @description Edits the card of a companion or of a character met on the way.
+         *
+         *     The new card is used from the next turn. For an initial companion the world's own
+         *     card is updated too, so the edit survives later edits of the world.
+         */
+        put: operations["update_character"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -920,6 +953,41 @@ export interface operations {
             };
         };
     };
+    update_world: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                world_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorldDraft"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorldOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     delete_world: {
         parameters: {
             query?: never;
@@ -1023,6 +1091,42 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CompanionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampaignOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_character: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                world_id: string;
+                character_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Character"];
             };
         };
         responses: {

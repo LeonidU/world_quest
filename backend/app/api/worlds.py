@@ -50,17 +50,15 @@ async def _own_world(db: AsyncSession, user_id: uuid.UUID, world_id: uuid.UUID) 
 
 
 def _new_world(user_id: uuid.UUID, draft: WorldDraft) -> World:
+    w = World(user_id=user_id)
+    _apply_draft(w, draft)
+    return w
+
+
+def _apply_draft(w: World, draft: WorldDraft) -> None:
     d = draft.model_dump(mode="json", by_alias=True)
-    return World(
-        user_id=user_id,
-        title=d["title"],
-        tone=d["tone"],
-        description=d["description"],
-        opening=d["opening"],
-        lorebook=d["lorebook"],
-        persona=d["persona"],
-        companions=d["companions"],
-    )
+    for field in ("title", "tone", "description", "opening", "lorebook", "persona", "companions"):
+        setattr(w, field, d[field])
 
 
 # ---------- Worlds ----------
@@ -92,6 +90,62 @@ async def create_world(draft: WorldDraft, user: CurrentUser, db: DbSession) -> W
 @router.get("/worlds/{world_id}", response_model=WorldOut)
 async def get_world(world_id: uuid.UUID, user: CurrentUser, db: DbSession) -> World:
     return await _own_world(db, user.id, world_id)
+
+
+@router.put("/worlds/{world_id}", response_model=WorldOut)
+async def update_world(
+    world_id: uuid.UUID, draft: WorldDraft, user: CurrentUser, db: DbSession
+) -> World:
+    """Edits a world, also one that is being played.
+
+    Persona, description and lorebook are read from the world on every turn, so they apply
+    from the next turn on. The initial companions are copied into the playthrough when it
+    starts, so their changes are carried over here: an edited card is updated wherever the
+    character is now, a new companion joins the party, a removed one leaves the story.
+    The opening scene changes only after a restart; the chronicle is never rewritten.
+    """
+    w = await _own_world(db, user.id, world_id)
+    old_ids = {c["id"] for c in w.companions}
+    _apply_draft(w, draft)
+    c = await db.scalar(select(Campaign).where(Campaign.world_id == w.id))
+    if c is not None:
+        notes = _sync_companions(c, old_ids, w.companions)
+        seq = await _next_seq(db, c.id)
+        for i, text in enumerate(notes):
+            db.add(Message(campaign_id=c.id, seq=seq + i, role="system", text=text))
+    await db.commit()
+    await db.refresh(w)
+    return w
+
+
+def _sync_companions(c: Campaign, old_ids: set[str], cards: list[dict[str, Any]]) -> list[str]:
+    """Carries edited initial companions into a playthrough. Returns notes for the chronicle."""
+    state = dict(c.state)
+    party: list[dict[str, Any]] = list(state.get("companions", []))
+    met: list[dict[str, Any]] = list(state.get("encountered", []))
+    by_id = {x["id"]: x for x in cards}
+    notes: list[str] = []
+
+    def refresh(xs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [{**x, **by_id[x["id"]]} if x["id"] in by_id else x for x in xs]
+
+    party, met = refresh(party), refresh(met)
+    removed = old_ids - by_id.keys()
+    for x in party:
+        if x["id"] in removed:
+            notes.append(f"{x['name']} покидает отряд.")
+    party = [x for x in party if x["id"] not in removed]
+    met = [x for x in met if x["id"] not in removed]
+
+    present = {x["id"] for x in party} | {x["id"] for x in met}
+    for card in cards:
+        if card["id"] not in present and card["id"] not in old_ids:
+            party.append(card)
+            notes.append(f"{card['name']} теперь идёт с тобой.")
+
+    c.state = {**state, "companions": party, "encountered": met}
+    flag_modified(c, "state")
+    return notes
 
 
 @router.delete("/worlds/{world_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -166,6 +220,41 @@ async def set_companion(
         name = moved["name"]
         text = f"{name} теперь идёт с тобой." if data.join else f"{name} покидает отряд."
         db.add(Message(campaign_id=c.id, seq=await _next_seq(db, c.id), role="system", text=text))
+    await db.commit()
+    return await _campaign_out(db, c)
+
+
+@router.put("/worlds/{world_id}/campaign/characters/{character_id}", response_model=CampaignOut)
+async def update_character(
+    world_id: uuid.UUID, character_id: str, card: Character, user: CurrentUser, db: DbSession
+) -> CampaignOut:
+    """Edits the card of a companion or of a character met on the way.
+
+    The new card is used from the next turn. For an initial companion the world's own
+    card is updated too, so the edit survives later edits of the world.
+    """
+    w = await _own_world(db, user.id, world_id)
+    c = await _campaign(db, w)
+    data = card.model_dump(mode="json", by_alias=True)
+    found = False
+    state = dict(c.state)
+    for key in ("companions", "encountered"):
+        xs = []
+        for x in state.get(key, []):
+            if x["id"] == character_id:
+                x = {**data, "id": character_id, "origin": x.get("origin", "initial")}
+                found = True
+            xs.append(x)
+        state[key] = xs
+    if not found:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Character not found")
+    c.state = state
+    flag_modified(c, "state")
+    if any(x["id"] == character_id for x in w.companions):
+        w.companions = [
+            {**data, "id": character_id, "origin": "initial"} if x["id"] == character_id else x
+            for x in w.companions
+        ]
     await db.commit()
     return await _campaign_out(db, c)
 

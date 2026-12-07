@@ -23,6 +23,20 @@ export function useCreateWorld() {
   });
 }
 
+/** Saves an edited world. The running game picks the changes up from the next turn. */
+export function useUpdateWorld(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (draft: WorldDraft) => server.updateWorld(id, draft),
+    onSuccess: (world) => {
+      qc.setQueryData(keys.world(id), world);
+      void qc.invalidateQueries({ queryKey: keys.worlds, exact: true });
+      // Companions may have joined or left the party.
+      void qc.invalidateQueries({ queryKey: keys.campaign(id) });
+    },
+  });
+}
+
 export function useDeleteWorld() {
   const qc = useQueryClient();
   return useMutation({
@@ -50,6 +64,18 @@ export function useSetCompanion(worldId: string) {
   return useCampaignMutation(worldId, ({ id, join }: { id: string; join: boolean }) =>
     server.setCompanion(worldId, id, join),
   );
+}
+
+export function useUpdateCharacter(worldId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (card: Character) => server.updateCharacter(worldId, card),
+    onSuccess: (campaign) => {
+      qc.setQueryData(keys.campaign(worldId), campaign);
+      // An initial companion's card lives in the world too.
+      void qc.invalidateQueries({ queryKey: keys.world(worldId) });
+    },
+  });
 }
 
 /** Live state of a turn while the server streams it. */

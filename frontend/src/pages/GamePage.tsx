@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link, useParams } from "react-router";
-import { useCampaign, useRestart, useSetCompanion, useTurn, useWorld, type TurnProgress } from "../game/hooks";
+import {
+  useCampaign,
+  useRestart,
+  useSetCompanion,
+  useTurn,
+  useUpdateCharacter,
+  useWorld,
+  type TurnProgress,
+} from "../game/hooks";
 import type { Backstage, Character, Message } from "../game/types";
 import { wrapAction } from "../game/markup";
 import { RichText as Paragraphs } from "../game/RichText";
@@ -63,6 +71,7 @@ export function GamePage() {
   const turn = useTurn(worldId);
   const restart = useRestart(worldId);
   const setCompanion = useSetCompanion(worldId);
+  const updateCharacter = useUpdateCharacter(worldId);
 
   const [action, setAction] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
@@ -139,6 +148,10 @@ export function GamePage() {
           </p>
         </div>
         <span className="spacer" />
+        <div className="game-actions">
+        <Link to={`/worlds/${worldId}/edit`} className="btn ghost" title="Персона, мир, лорбук и спутники; история сохранится">
+          Править мир
+        </Link>
         <button
           className="ghost"
           onClick={() => {
@@ -147,6 +160,7 @@ export function GamePage() {
         >
           Начать заново
         </button>
+        </div>
       </div>
 
       <div className="game">
@@ -224,7 +238,11 @@ export function GamePage() {
           />
           {open && (
             <CharacterCard
+              key={open.id}
               character={open}
+              saving={updateCharacter.isPending}
+              saveError={updateCharacter.isError ? updateCharacter.error.message : null}
+              onSave={(card, done) => updateCharacter.mutate(card, { onSuccess: done })}
               isCompanion={companions.some((c) => c.id === open.id)}
               busy={setCompanion.isPending}
               onToggleCompanion={(join) => setCompanion.mutate({ id: open.id, join })}
@@ -278,10 +296,58 @@ function CharacterCard(props: {
   character: Character;
   isCompanion: boolean;
   busy: boolean;
+  saving: boolean;
+  saveError: string | null;
+  onSave: (card: Character, done: () => void) => void;
   onToggleCompanion: (join: boolean) => void;
   onClose: () => void;
 }) {
   const c = props.character;
+  const [draft, setDraft] = useState<Character | null>(null);
+  const set = (k: "name" | "role" | "description" | "personality") => (v: string) =>
+    setDraft((d) => (d ? { ...d, [k]: v } : d));
+
+  if (draft) {
+    return (
+      <Panel className="character-card card-edit" as="section">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (draft.name.trim()) props.onSave(draft, () => setDraft(null));
+          }}
+        >
+          <h3>Правка карточки</h3>
+          <label>
+            Имя
+            <input value={draft.name} onChange={(e) => set("name")(e.target.value)} aria-label="Имя персонажа" />
+          </label>
+          <label>
+            Роль
+            <input value={draft.role} onChange={(e) => set("role")(e.target.value)} />
+          </label>
+          <label>
+            Описание
+            <textarea rows={3} value={draft.description} onChange={(e) => set("description")(e.target.value)} />
+          </label>
+          <label>
+            Характер и манера речи
+            <textarea rows={3} value={draft.personality} onChange={(e) => set("personality")(e.target.value)} />
+          </label>
+          <small className="hint muted">Рассказчик и голос персонажа увидят новую карточку со следующего хода.</small>
+          <div className="row">
+            <button type="submit" disabled={props.saving || !draft.name.trim()}>
+              {props.saving ? "Записываем…" : "Сохранить"}
+            </button>
+            <button type="button" className="ghost" onClick={() => setDraft(null)}>
+              Отмена
+            </button>
+          </div>
+          {props.saveError && <p className="error" role="alert">{props.saveError}</p>}
+        </form>
+      </Panel>
+    );
+  }
+
   return (
     <Panel className="character-card" as="section">
       <div className="row">
@@ -300,7 +366,7 @@ function CharacterCard(props: {
         <button type="button" className="ghost" disabled={props.busy} onClick={() => props.onToggleCompanion(!props.isCompanion)}>
           {props.isCompanion ? "Отпустить" : "Позвать с собой"}
         </button>
-        <button type="button" className="ghost" disabled title="Появится в следующей версии">
+        <button type="button" className="ghost" onClick={() => setDraft({ ...c })}>
           Править карточку
         </button>
       </div>

@@ -198,3 +198,72 @@ def test_strip_speaker_and_markup_in_prompts() -> None:
     assert prompts.PLAYER_MARKUP in system and "{" in system
     system, _ = prompts.voice_messages(world, {"name": "Грета"}, [], "x", "s", "i")
     assert prompts.OUTPUT_MARKUP in system
+
+
+async def test_edit_world_mid_game(client: AsyncClient, fake_llm: dict[str, Any]) -> None:
+    await register(client)
+    world = (await client.get("/api/worlds")).json()[0]
+    wid = world["id"]
+    await client.post(f"/api/worlds/{wid}/campaign/turn", json={"action": "Жду"})
+    before = (await client.get(f"/api/worlds/{wid}/campaign")).json()
+    first, *rest = world["companions"]
+
+    edited = {
+        **world,
+        "description": "Монастырь на краю ледника.",
+        "lorebook": [{"id": "l1", "keys": ["ледник"], "content": "Лёд помнит всё."}],
+        "persona": {**world["persona"], "backstory": "Ищет брата."},
+        "companions": [
+            {**first, "personality": "Шепчет."},
+            {"id": "new1", "name": "Сестра Агнес", "role": "Послушница"},
+        ],
+    }
+    r = await client.put(f"/api/worlds/{wid}", json=edited)
+    assert r.status_code == 200, r.text
+    assert r.json()["description"] == "Монастырь на краю ледника."
+
+    camp = (await client.get(f"/api/worlds/{wid}/campaign")).json()
+    # The chronicle is kept, only notes about the party are added.
+    assert camp["messages"][: len(before["messages"])] == before["messages"]
+    notes = [m["text"] for m in camp["messages"][len(before["messages"]) :]]
+    assert notes == [f"{x['name']} покидает отряд." for x in rest] + [
+        "Сестра Агнес теперь идёт с тобой."
+    ]
+    party = {c["name"]: c for c in camp["companions"]}
+    assert set(party) == {first["name"], "Сестра Агнес"}
+    assert party[first["name"]]["personality"] == "Шепчет."
+
+    # The next turn sees the new world.
+    fake_llm["calls"].clear()
+    await client.post(f"/api/worlds/{wid}/campaign/turn", json={"action": "Иду к леднику"})
+    assert any("Лёд помнит всё" in prompt for _, prompt in fake_llm["calls"])
+
+
+async def test_edit_character_card(client: AsyncClient, fake_llm: dict[str, Any]) -> None:
+    await register(client)
+    world = (await client.get("/api/worlds")).json()[0]
+    wid = world["id"]
+    fake_llm["spawn"] = True
+    events = sse(
+        (await client.post(f"/api/worlds/{wid}/campaign/turn", json={"action": "Жду"})).text
+    )
+    hugo = events[-1][1]["encountered"][0]
+
+    r = await client.put(
+        f"/api/worlds/{wid}/campaign/characters/{hugo['id']}",
+        json={**hugo, "name": "Хуго Слепой", "origin": "initial"},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["encountered"][0]["name"] == "Хуго Слепой"
+    assert r.json()["encountered"][0]["origin"] == "generated"
+
+    # An initial companion's card is also updated in the world itself.
+    first = world["companions"][0]
+    await client.put(
+        f"/api/worlds/{wid}/campaign/characters/{first['id']}", json={**first, "role": "Аббат"}
+    )
+    w = (await client.get(f"/api/worlds/{wid}")).json()
+    assert w["companions"][0]["role"] == "Аббат"
+
+    r = await client.put(f"/api/worlds/{wid}/campaign/characters/nope", json=first)
+    assert r.status_code == 404

@@ -108,6 +108,18 @@ async function fakeServer(input: RequestInfo | URL, init?: RequestInit): Promise
     }
     return json(db.campaign);
   }
+  if (key === "PUT /api/worlds/w1") {
+    const w = { ...JSON.parse(body!), id: "w1", createdAt: "" };
+    db.worlds[0] = w;
+    return json(w);
+  }
+  if (key.startsWith("PUT /api/worlds/w1/campaign/characters/")) {
+    const card = JSON.parse(body!) as Json;
+    const swap = (xs: Json[]) => xs.map((x) => (x.id === card.id ? card : x));
+    campaign.companions = swap(campaign.companions);
+    campaign.encountered = swap(campaign.encountered);
+    return json(db.campaign);
+  }
   if (key === "GET /api/settings") return json(db.settings);
   if (key === "POST /api/settings/test-provider") {
     return json({
@@ -166,7 +178,50 @@ describe("world creation", () => {
   });
 });
 
+describe("world editing", () => {
+  it("opens from the game with the world's data and saves changes back", async () => {
+    renderApp("/worlds/w1/play");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("link", { name: "Править мир" }));
+    expect(await screen.findByRole("heading", { name: /Правка мира/ })).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Имя/)).toHaveValue("Мартин");
+
+    await user.click(screen.getByRole("tab", { name: /Мир/ }));
+    const desc = screen.getByLabelText("Описание мира");
+    await user.clear(desc);
+    await user.type(desc, "Монастырь на краю ледника.");
+    await user.click(screen.getByRole("tab", { name: /Спутники/ }));
+    expect(screen.getByLabelText("Имя спутника 2")).toHaveValue("Ильза");
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    // Back in the game, with the chronicle intact.
+    expect(await screen.findByLabelText("Твой ход")).toBeInTheDocument();
+    expect(screen.getByText("Колокол отзвонил к повечерию.")).toBeInTheDocument();
+    expect(db.worlds[0].description).toBe("Монастырь на краю ледника.");
+  });
+
+  it("opens from the world list and returns there", async () => {
+    renderApp("/");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("link", { name: "Править" }));
+    await user.click(await screen.findByRole("link", { name: "Отмена" }));
+    expect(await screen.findByRole("heading", { name: "Мои миры" })).toBeInTheDocument();
+  });
+});
+
 describe("game", () => {
+  it("edits a character card in place", async () => {
+    renderApp("/worlds/w1/play");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Ильза/ }));
+    await user.click(screen.getByRole("button", { name: "Править карточку" }));
+    const name = screen.getByLabelText("Имя персонажа");
+    await user.clear(name);
+    await user.type(name, "Ильза Травница");
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+    expect(await screen.findByRole("heading", { name: "Ильза Травница" })).toBeInTheDocument();
+  });
+
   it("shows the player's action and the narrator's answer", async () => {
     renderApp("/worlds/w1/play");
     const user = userEvent.setup();

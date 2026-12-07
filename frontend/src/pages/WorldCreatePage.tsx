@@ -1,7 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { newId } from "../game/api";
-import { useCreateWorld, useGenerateCharacter } from "../game/hooks";
+import { useCreateWorld, useGenerateCharacter, useUpdateWorld, useWorld } from "../game/hooks";
 import type { Character, LoreEntry, Persona, WorldDraft } from "../game/types";
 import { AppShell, Ornament, Panel } from "../ui";
 
@@ -38,18 +38,89 @@ const stepOf = (e: Errors): StepKey | null =>
   e.personaName ? "persona" : e.title || e.description ? "world" : e.companions ? "companions" : null;
 
 export function WorldCreatePage() {
-  const [step, setStep] = useState<StepKey>("persona");
-  const [persona, setPersona] = useState<Persona>(EMPTY_PERSONA);
-  const [title, setTitle] = useState("");
-  const [tone, setTone] = useState("");
-  const [description, setDescription] = useState("");
-  const [opening, setOpening] = useState("");
-  const [lorebook, setLorebook] = useState<LoreEntry[]>([]);
-  const [companions, setCompanions] = useState<Character[]>([]);
-  const [errors, setErrors] = useState<Errors>({});
-
   const create = useCreateWorld();
   const navigate = useNavigate();
+  return (
+    <WorldForm
+      heading="Новый мир"
+      submitLabel="Создать мир"
+      pending={create.isPending}
+      error={create.isError ? create.error.message : null}
+      onSubmit={(draft) => create.mutate(draft, { onSuccess: (w) => navigate(`/worlds/${w.id}/play`) })}
+    />
+  );
+}
+
+/** Edits a world, also one being played: changes apply from the next turn, the chronicle stays. */
+export function WorldEditPage() {
+  const { worldId = "" } = useParams();
+  const [params] = useSearchParams();
+  const backTo = params.get("from") === "list" ? "/" : `/worlds/${worldId}/play`;
+  const world = useWorld(worldId);
+  const update = useUpdateWorld(worldId);
+  const navigate = useNavigate();
+
+  if (world.isError) {
+    return (
+      <AppShell>
+        <Panel className="empty-state">
+          <p>Такого мира нет в библиотеке.</p>
+          <Link to="/">К списку миров</Link>
+        </Panel>
+      </AppShell>
+    );
+  }
+  if (!world.data) return <AppShell><p className="muted">Раскрываем летопись…</p></AppShell>;
+
+  return (
+    <WorldForm
+      key={world.data.id}
+      heading={`Правка мира «${world.data.title}»`}
+      intro="Летопись уже начатой игры сохранится. Изменения подхватятся со следующего хода."
+      initial={world.data}
+      editing
+      submitLabel="Сохранить"
+      pending={update.isPending}
+      error={update.isError ? update.error.message : null}
+      cancelTo={backTo}
+      onSubmit={(draft) => update.mutate(draft, { onSuccess: () => navigate(backTo) })}
+    />
+  );
+}
+
+const EMPTY_DRAFT: WorldDraft = {
+  persona: EMPTY_PERSONA,
+  title: "",
+  tone: "",
+  description: "",
+  opening: "",
+  lorebook: [],
+  companions: [],
+};
+
+function WorldForm(props: {
+  heading: string;
+  intro?: string;
+  initial?: WorldDraft;
+  editing?: boolean;
+  submitLabel: string;
+  pending: boolean;
+  error: string | null;
+  cancelTo?: string;
+  onSubmit: (draft: WorldDraft) => void;
+}) {
+  const init = props.initial ?? EMPTY_DRAFT;
+  const editing = props.editing ?? false;
+  const [step, setStep] = useState<StepKey>("persona");
+  const [persona, setPersona] = useState<Persona>(init.persona);
+  const [title, setTitle] = useState(init.title);
+  const [tone, setTone] = useState(init.tone);
+  const [description, setDescription] = useState(init.description);
+  const [opening, setOpening] = useState(init.opening);
+  const [lorebook, setLorebook] = useState<LoreEntry[]>(init.lorebook);
+  const [companions, setCompanions] = useState<Character[]>(init.companions);
+  const [errors, setErrors] = useState<Errors>({});
+
   const stepIndex = STEPS.findIndex((s) => s.key === step);
 
   const onSubmit = (ev: FormEvent) => {
@@ -62,7 +133,7 @@ export function WorldCreatePage() {
       setStep(bad);
       return;
     }
-    create.mutate(draft, { onSuccess: (w) => navigate(`/worlds/${w.id}/play`) });
+    props.onSubmit(draft);
   };
 
   const setP = (k: keyof Persona) => (v: string) => setPersona((p) => ({ ...p, [k]: v }));
@@ -70,9 +141,10 @@ export function WorldCreatePage() {
   return (
     <AppShell>
       <div className="page-head">
-        <h1>Новый мир</h1>
+        <h1>{props.heading}</h1>
       </div>
       <Ornament glyph="✠" />
+      {props.intro && <p className="muted form-intro">{props.intro}</p>}
 
       <ol className="steps" role="tablist" aria-label="Части мира">
         {STEPS.map((s, i) => (
@@ -128,7 +200,14 @@ export function WorldCreatePage() {
               <Field label="Описание мира" error={errors.description}>
                 <textarea rows={6} value={description} onChange={(e) => setDescription(e.target.value)} />
               </Field>
-              <Field label="Первая сцена" hint="С неё начнётся летопись. Можно оставить пустой, тогда рассказчик начнёт сам.">
+              <Field
+                label="Первая сцена"
+                hint={
+                  editing
+                    ? "Уже начатую летопись она не изменит: новая первая сцена появится после «Начать заново»."
+                    : "С неё начнётся летопись. Можно оставить пустой, тогда рассказчик начнёт сам."
+                }
+              >
                 <textarea rows={4} value={opening} onChange={(e) => setOpening(e.target.value)} />
               </Field>
               <LorebookEditor entries={lorebook} onChange={setLorebook} />
@@ -142,6 +221,12 @@ export function WorldCreatePage() {
                 Начальные NPC, которые идут с тобой с первой сцены. Остальных персонажей мир будет порождать сам по ходу
                 истории. Спутников может и не быть.
               </p>
+              {editing && (
+                <p className="muted hint">
+                  В идущей игре новый спутник сразу присоединится к отряду, а убранный покинет историю. Карточки тех,
+                  кого ты встретил в пути, правятся прямо на экране игры.
+                </p>
+              )}
               {errors.companions && <p className="error" role="alert">{errors.companions}</p>}
               <CompanionsEditor items={companions} onChange={setCompanions} world={{ title, tone, description, persona: persona.name }} />
             </fieldset>
@@ -153,16 +238,21 @@ export function WorldCreatePage() {
             Назад
           </button>
           <span className="spacer" />
+          {props.cancelTo && (
+            <Link to={props.cancelTo} className="btn ghost">
+              Отмена
+            </Link>
+          )}
           {stepIndex < STEPS.length - 1 && (
             <button type="button" className="ghost" onClick={() => setStep(STEPS[stepIndex + 1].key)}>
               Далее: {STEPS[stepIndex + 1].title}
             </button>
           )}
-          <button type="submit" disabled={create.isPending}>
-            {create.isPending ? "Записываем…" : "Создать мир"}
+          <button type="submit" disabled={props.pending}>
+            {props.pending ? "Записываем…" : props.submitLabel}
           </button>
         </div>
-        {create.isError && <p className="error" role="alert">Не удалось сохранить мир: {create.error.message}</p>}
+        {props.error && <p className="error" role="alert">Не удалось сохранить мир: {props.error}</p>}
         {Object.keys(errors).length > 0 && (
           <p className="error" role="alert">Не всё заполнено: проверь отмеченные поля.</p>
         )}
