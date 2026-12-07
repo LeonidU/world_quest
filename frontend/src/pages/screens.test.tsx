@@ -98,6 +98,22 @@ async function fakeServer(input: RequestInfo | URL, init?: RequestInit): Promise
       .join("");
     return new Response(sse, { headers: { "Content-Type": "text/event-stream" } });
   }
+  if (key === "POST /api/worlds/w1/campaign/regenerate") {
+    const line = campaign.messages.at(-2)!;
+    campaign.messages[campaign.messages.length - 1] = {
+      id: "n2", role: "narrator", text: `Ответ на «${line.text}».`, createdAt: "", meta: null,
+    };
+    const sse = [["delta", { text: "…" }], ["done", db.campaign]]
+      .map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`)
+      .join("");
+    return new Response(sse, { headers: { "Content-Type": "text/event-stream" } });
+  }
+  if (key.startsWith("PUT /api/worlds/w1/campaign/messages/")) {
+    const m = campaign.messages.find((x) => path.endsWith(`/${String(x.id)}`))!;
+    m.text = JSON.parse(body!).text;
+    m.meta = { edited: true };
+    return json(db.campaign);
+  }
   if (key === "POST /api/worlds/w1/campaign/companions") {
     const { characterId, join } = JSON.parse(body!);
     const c = campaign.companions.find((x) => x.id === characterId)!;
@@ -232,6 +248,40 @@ describe("game", () => {
     expect(screen.getByText("Я закрываю дверь")).toBeInTheDocument();
     expect(document.querySelectorAll(".msg.narrator")).toHaveLength(2);
     expect(screen.getByText("За кулисами")).toBeInTheDocument();
+  });
+
+  it("corrects the player's last line and rewrites the answer to it", async () => {
+    db.campaign.messages = [
+      { id: "m1", role: "narrator", text: WORLD.opening, createdAt: "", meta: null },
+      { id: "p1", role: "player", text: "Жду", createdAt: "", meta: null },
+      { id: "n1", role: "narrator", text: "Тишина.", createdAt: "", meta: null },
+      { id: "p2", role: "player", text: "Стучу", createdAt: "", meta: null },
+      { id: "n2", role: "narrator", text: "Никто не открывает.", createdAt: "", meta: null },
+    ];
+    renderApp("/worlds/w1/play");
+    const user = userEvent.setup();
+    const edits = await screen.findAllByRole("button", { name: "Править реплику" });
+    expect(edits).toHaveLength(2);
+
+    // An older line: only the text changes, no rewrite offered.
+    await user.click(edits[0]);
+    expect(screen.queryByRole("button", { name: "Сохранить и переписать ответ" })).not.toBeInTheDocument();
+    const box = screen.getByLabelText("Правка реплики");
+    await user.clear(box);
+    await user.type(box, "Жду у ворот");
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+    expect(await screen.findByText("Жду у ворот")).toBeInTheDocument();
+    expect(screen.getByText("Тишина.")).toBeInTheDocument();
+    expect(screen.getAllByText("исправлено")).toHaveLength(1);
+
+    // The last line: saved, then the narrator answers it anew.
+    await user.click(screen.getAllByRole("button", { name: "Править реплику" })[1]);
+    const last = screen.getByLabelText("Правка реплики");
+    await user.clear(last);
+    await user.type(last, "Стучу трижды");
+    await user.click(screen.getByRole("button", { name: "Сохранить и переписать ответ" }));
+    expect(await screen.findByText("Ответ на «Стучу трижды».")).toBeInTheDocument();
+    expect(screen.queryByText("Никто не открывает.")).not.toBeInTheDocument();
   });
 
   it("opens a character card and lets the companion leave", async () => {

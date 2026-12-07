@@ -267,3 +267,53 @@ async def test_edit_character_card(client: AsyncClient, fake_llm: dict[str, Any]
 
     r = await client.put(f"/api/worlds/{wid}/campaign/characters/nope", json=first)
     assert r.status_code == 404
+
+
+async def test_edit_player_line(client: AsyncClient, fake_llm: dict[str, Any]) -> None:
+    await register(client)
+    wid = (await client.get("/api/worlds")).json()[0]["id"]
+    await client.post(f"/api/worlds/{wid}/campaign/turn", json={"action": "Жду у ворот"})
+    await client.post(f"/api/worlds/{wid}/campaign/turn", json={"action": "Стучу"})
+    msgs = (await client.get(f"/api/worlds/{wid}/campaign")).json()["messages"]
+    first, last = [m for m in msgs if m["role"] == "player"]
+
+    # An older line: only its text changes, the answers after it stay.
+    r = await client.put(
+        f"/api/worlds/{wid}/campaign/messages/{first['id']}",
+        json={"text": "  *Жду у ворот* Откройте!  "},
+    )
+    assert r.status_code == 200, r.text
+    after = r.json()["messages"]
+    assert [m["id"] for m in after] == [m["id"] for m in msgs]
+    edited = next(m for m in after if m["id"] == first["id"])
+    assert edited["text"] == "*Жду у ворот* Откройте!"
+    assert edited["meta"] == {"edited": True}
+    assert [m["text"] for m in after if m["id"] != first["id"]] == [
+        m["text"] for m in msgs if m["id"] != first["id"]
+    ]
+
+    # The last line, then a rewrite: the narrator answers the corrected line.
+    await client.put(
+        f"/api/worlds/{wid}/campaign/messages/{last['id']}", json={"text": "Стучу трижды"}
+    )
+    fake_llm["calls"].clear()
+    events = sse((await client.post(f"/api/worlds/{wid}/campaign/regenerate")).text)
+    assert events[-1][0] == "done", events
+    assert all("Стучу трижды" in prompt for _, prompt in fake_llm["calls"])
+    assert any("Откройте!" in prompt for _, prompt in fake_llm["calls"])
+    roles = [m["role"] for m in events[-1][1]["messages"]]
+    assert roles == ["narrator", "player", "narrator", "player", "narrator"]
+
+    # Not the player's line, empty text, someone else's id.
+    narrator = after[0]
+    r = await client.put(
+        f"/api/worlds/{wid}/campaign/messages/{narrator['id']}", json={"text": "x"}
+    )
+    assert r.status_code == 409
+    r = await client.put(f"/api/worlds/{wid}/campaign/messages/{last['id']}", json={"text": "  "})
+    assert r.status_code == 422
+    r = await client.put(
+        f"/api/worlds/{wid}/campaign/messages/00000000-0000-0000-0000-000000000000",
+        json={"text": "x"},
+    )
+    assert r.status_code == 404

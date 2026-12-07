@@ -78,6 +78,12 @@ export function useUpdateCharacter(worldId: string) {
   });
 }
 
+export function useEditMessage(worldId: string) {
+  return useCampaignMutation(worldId, ({ id, text }: { id: string; text: string }) =>
+    server.editMessage(worldId, id, text),
+  );
+}
+
 /** Live state of a turn while the server streams it. */
 export type TurnProgress = {
   /** The player's action, or null when the last answer is being rewritten. */

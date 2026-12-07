@@ -72,6 +72,10 @@ class TurnRequest(CamelModel):
     action: str = Field(min_length=1, max_length=4000)
 
 
+class MessageEdit(CamelModel):
+    text: str = Field(min_length=1, max_length=4000)
+
+
 class CompanionRequest(CamelModel):
     character_id: str
     join: bool

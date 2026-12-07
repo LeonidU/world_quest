@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import { Link, useParams } from "react-router";
 import {
   useCampaign,
+  useEditMessage,
   useRestart,
   useSetCompanion,
   useTurn,
@@ -44,6 +45,139 @@ function BackstageNotes({ meta }: { meta: Backstage }) {
   );
 }
 
+/** Ctrl+I and the *Действие* button: wrap the selection of a textarea in asterisks. */
+function useActionMarkup(value: string, setValue: (v: string) => void): [RefObject<HTMLTextAreaElement | null>, () => void] {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const mark = () => {
+    const el = ref.current;
+    if (!el) return;
+    const next = wrapAction(value, el.selectionStart, el.selectionEnd);
+    setValue(next.value);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(next.caret, next.caret);
+    });
+  };
+  return [ref, mark];
+}
+
+/**
+ * A line the player sent, with a way to correct it. Only the text changes: answers
+ * written after it stay. The last answered line can also get a fresh answer.
+ */
+function PlayerLine(props: {
+  message: Message;
+  personaName: string;
+  /** The line the last narrator answer replies to: it can be rewritten after the edit. */
+  answersLast: boolean;
+  disabled: boolean;
+  saving: boolean;
+  onSave: (text: string, rewrite: boolean) => Promise<unknown>;
+}) {
+  const { message } = props;
+  const [draft, setDraft] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [ref, mark] = useActionMarkup(draft ?? "", setDraft);
+
+  const text = draft?.trim() ?? "";
+  const unchanged = text === message.text;
+  const save = (rewrite: boolean) => {
+    if (!text || props.saving || props.disabled) return;
+    if (unchanged && !rewrite) {
+      setDraft(null);
+      return;
+    }
+    setError(null);
+    props.onSave(text, rewrite).then(
+      () => setDraft(null),
+      (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
+    );
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "i") {
+      e.preventDefault();
+      mark();
+    } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      save(false);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      setDraft(null);
+    }
+  };
+
+  if (draft === null) {
+    return (
+      <div className="msg player">
+        <div className="who-row">
+          <span className="who">{props.personaName}</span>
+          {message.meta?.edited && <small className="edited" title="Реплика исправлена после отправки">исправлено</small>}
+          <button
+            type="button"
+            className="link line-edit"
+            disabled={props.disabled}
+            onClick={() => setDraft(message.text)}
+            aria-label="Править реплику"
+            title="Исправить эту реплику"
+          >
+            Править
+          </button>
+        </div>
+        <Paragraphs text={message.text} />
+      </div>
+    );
+  }
+
+  return (
+    <form
+      className="msg player line-editor"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save(false);
+      }}
+    >
+      <span className="who">{props.personaName}</span>
+      <textarea
+        ref={ref}
+        autoFocus
+        rows={Math.min(8, Math.max(2, draft.split("\n").length + 1))}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={onKeyDown}
+        aria-label="Правка реплики"
+      />
+      <small className="hint">
+        {props.answersLast
+          ? "Сохрани, и рассказчик учтёт правку в следующих ходах, или перепиши его ответ под новую реплику."
+          : "Ответы после этой реплики останутся прежними; рассказчик увидит исправленный текст со следующего хода."}
+        {" "}Ctrl+Enter сохранит, Esc отменит.
+      </small>
+      <div className="row">
+        <button type="submit" disabled={props.saving || props.disabled || !text}>
+          {props.saving ? "Записываем…" : "Сохранить"}
+        </button>
+        {props.answersLast && (
+          <button
+            type="button"
+            disabled={props.saving || props.disabled || !text}
+            onClick={() => save(true)}
+            title="Сохранить реплику и написать ответ на неё заново"
+          >
+            Сохранить и переписать ответ
+          </button>
+        )}
+        <button type="button" className="ghost" onClick={mark} title="Обернуть выделенное в *звёздочки* (Ctrl+I)">
+          *Действие*
+        </button>
+        <button type="button" className="ghost" onClick={() => setDraft(null)}>
+          Отмена
+        </button>
+      </div>
+      {error && <p className="error" role="alert">{error}</p>}
+    </form>
+  );
+}
+
 /** The turn being written right now: player's action, then narration as it streams in. */
 function LiveTurn({ progress, personaName }: { progress: TurnProgress; personaName: string }) {
   return (
@@ -72,11 +206,12 @@ export function GamePage() {
   const restart = useRestart(worldId);
   const setCompanion = useSetCompanion(worldId);
   const updateCharacter = useUpdateCharacter(worldId);
+  const editMessage = useEditMessage(worldId);
 
   const [action, setAction] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [inputRef, markAction] = useActionMarkup(action, setAction);
 
   const messages = campaign.data?.messages ?? [];
   const lastId = messages.at(-1)?.id;
@@ -117,15 +252,12 @@ export function GamePage() {
       if (!c) setAction(text); // give the action back so it can be resent
     });
   };
-  const markAction = () => {
-    const el = inputRef.current;
-    if (!el) return;
-    const next = wrapAction(action, el.selectionStart, el.selectionEnd);
-    setAction(next.value);
-    requestAnimationFrame(() => {
-      el.focus();
-      el.setSelectionRange(next.caret, next.caret);
-    });
+  const answeredLineId = canRegenerate ? messages.at(-2)?.id : undefined;
+  const saveLine = (id: string) => async (text: string, rewrite: boolean) => {
+    if (text !== messages.find((m) => m.id === id)?.text) {
+      await editMessage.mutateAsync({ id, text });
+    }
+    if (rewrite) void turn.run(null);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "i") {
@@ -171,10 +303,15 @@ export function GamePage() {
               m.role === "narrator" ? (
                 <NarratorMessage key={m.id} message={m} />
               ) : m.role === "player" ? (
-                <div key={m.id} className="msg player">
-                  <span className="who">{world.data.persona.name}</span>
-                  <Paragraphs text={m.text} />
-                </div>
+                <PlayerLine
+                  key={m.id}
+                  message={m}
+                  personaName={world.data.persona.name}
+                  answersLast={m.id === answeredLineId}
+                  disabled={busy}
+                  saving={editMessage.isPending}
+                  onSave={saveLine(m.id)}
+                />
               ) : (
                 <p key={m.id} className="msg system">{m.text}</p>
               ),

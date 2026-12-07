@@ -57,6 +57,15 @@ export const updateCharacter = (worldId: string, card: Character) =>
     }),
   );
 
+/** Corrects a player's line. Later answers stay; the models see the new text from the next turn. */
+export const editMessage = (worldId: string, messageId: string, text: string) =>
+  unwrap<Campaign>(
+    api.PUT("/api/worlds/{world_id}/campaign/messages/{message_id}", {
+      params: { path: { world_id: worldId, message_id: messageId } },
+      body: { text },
+    }),
+  );
+
 export type TurnEvent =
   | { kind: "status"; text: string }
   | { kind: "npc"; character: Character }
