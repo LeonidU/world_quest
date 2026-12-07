@@ -24,6 +24,7 @@ from app.schemas_game import (
     Character,
     CompanionRequest,
     GenerateCharacterRequest,
+    MessageEdit,
     MessageOut,
     TurnRequest,
     WorldDraft,
@@ -255,6 +256,32 @@ async def update_character(
             {**data, "id": character_id, "origin": "initial"} if x["id"] == character_id else x
             for x in w.companions
         ]
+    await db.commit()
+    return await _campaign_out(db, c)
+
+
+@router.put("/worlds/{world_id}/campaign/messages/{message_id}", response_model=CampaignOut)
+async def edit_message(
+    world_id: uuid.UUID, message_id: uuid.UUID, data: MessageEdit, user: CurrentUser, db: DbSession
+) -> CampaignOut:
+    """Corrects a player's line in the chronicle.
+
+    Only the text changes: the answers written after it stay as they are, and the models
+    see the corrected line from the next turn on. To get a new answer to the last line,
+    edit it and then call /regenerate, which reads the line from the chronicle.
+    """
+    c = await _campaign(db, await _own_world(db, user.id, world_id))
+    m = await db.get(Message, message_id)
+    if m is None or m.campaign_id != c.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Message not found")
+    if m.role != "player":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Править можно только свои реплики")
+    text = data.text.strip()
+    if not text:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Реплика не может быть пустой")
+    if text != m.text:
+        m.text = text
+        m.meta = {**(m.meta or {}), "edited": True}
     await db.commit()
     return await _campaign_out(db, c)
 

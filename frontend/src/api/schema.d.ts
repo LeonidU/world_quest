@@ -247,6 +247,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/worlds/{world_id}/campaign/messages/{message_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Edit Message
+         * @description Corrects a player's line in the chronicle.
+         *
+         *     Only the text changes: the answers written after it stay as they are, and the models
+         *     see the corrected line from the next turn on. To get a new answer to the last line,
+         *     edit it and then call /regenerate, which reads the line from the chronicle.
+         */
+        put: operations["edit_message"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/worlds/{world_id}/campaign/turn": {
         parameters: {
             query?: never;
@@ -423,6 +447,11 @@ export interface components {
             keys?: string[];
             /** Content */
             content: string;
+        };
+        /** MessageEdit */
+        MessageEdit: {
+            /** Text */
+            text: string;
         };
         /** MessageOut */
         MessageOut: {
@@ -1127,6 +1156,42 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["Character"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampaignOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_message: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                world_id: string;
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MessageEdit"];
             };
         };
         responses: {

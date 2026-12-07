@@ -661,3 +661,21 @@ input[type="range"] { padding: 0; box-shadow: none; border: 0; background: none;
   .turn { flex-direction: column; }
   .turn-actions { flex-direction: row; }
 }
+
+/* A player's line: correcting it after it was sent */
+.msg.player .who-row { display: flex; align-items: baseline; gap: 10px; }
+.msg.player .who-row .who { display: inline; }
+.msg.player .edited { font-style: italic; font-size: 0.82rem; color: var(--c-ash); }
+.msg.player .line-edit {
+  margin-left: auto;
+  padding: 0 6px;
+  font-size: 0.85rem;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.msg.player:hover .line-edit, .msg.player .line-edit:focus-visible { opacity: 1; }
+@media (hover: none) { .msg.player .line-edit { opacity: 0.7; } }
+.line-editor { display: flex; flex-direction: column; gap: 8px; }
+.line-editor textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+.line-editor .hint { margin: 0; }
+.line-editor .row { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -58,6 +58,8 @@ export type Backstage = {
   voices?: { name: string; text: string }[];
   encounterRolled?: boolean;
   newcomerId?: string | null;
+  /** On a player's line: it was corrected after it was sent. */
+  edited?: boolean;
 };
 
 export type Message = {

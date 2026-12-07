@@ -640,6 +640,70 @@
         }
       }
     },
+    "/api/worlds/{world_id}/campaign/messages/{message_id}": {
+      "put": {
+        "tags": [
+          "worlds"
+        ],
+        "summary": "Edit Message",
+        "description": "Corrects a player's line in the chronicle.\n\nOnly the text changes: the answers written after it stay as they are, and the models\nsee the corrected line from the next turn on. To get a new answer to the last line,\nedit it and then call /regenerate, which reads the line from the chronicle.",
+        "operationId": "edit_message",
+        "parameters": [
+          {
+            "name": "world_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "World Id"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Message Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageEdit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/worlds/{world_id}/campaign/turn": {
       "post": {
         "tags": [
@@ -1026,6 +1090,21 @@
           "content"
         ],
         "title": "LoreEntry"
+      },
+      "MessageEdit": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "MessageEdit"
       },
       "MessageOut": {
         "properties": {
