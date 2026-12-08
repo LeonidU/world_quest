@@ -81,6 +81,16 @@ def transcript(history: list[tuple[str, str]], persona_name: str, limit: int = 1
 
 # ---------- Director ----------
 
+# Every character who enters the scene needs a card; the director must declare them.
+NEW_NPC_RULE = (
+    "Правило карточек: у каждого, кто в этой сцене появляется рядом с героем, говорит или "
+    "действует, должна быть карточка. Персонажи из списков выше её уже имеют. Всех остальных "
+    "(кого позвали и он пришёл, кто откликнулся, вошёл, подошёл, заговорил, даже если это "
+    "безымянный стражник или трактирщик) обязательно перечисли в new_npcs, а говорящих из них "
+    "укажи в speakers под тем же именем, что в new_npcs. Если персонажа ещё никак не назвали, "
+    "дай ему имя сам. Пустой список new_npcs означает, что новых лиц в сцене нет."
+)
+
 DIRECTOR_SYSTEM = """Ты режиссёр интерактивной истории. Ты не пишешь художественный текст: \
 ты решаешь, что произойдёт в следующем ответе рассказчика, кто из персонажей заговорит \
 и появится ли новый персонаж. Игрок управляет только своим героем; не решай за героя.
@@ -91,11 +101,12 @@ DIRECTOR_SYSTEM = """Ты режиссёр интерактивной истор
   "scene": "2-4 предложения: что происходит в ответ на действие игрока и к чему ведёт сцена",
   "present": ["имена уже известных персонажей, которые сейчас рядом"],
   "speakers": [{"name": "имя", "intent": "что персонаж хочет сказать или сделать"}],
-  "new_npc": null или {"concept": "кто это и зачем появляется", "role": "занятие или роль"},
+  "new_npcs": [{"name": "имя или как его называют", "concept": "кто это и зачем появляется", \
+"role": "занятие или роль"}],
   "hook": "необязательная зацепка или напряжение, которое стоит посеять"
 }
 В speakers не больше {max_speakers} персонажей и только те, кому есть что сказать. \
-Если появляется новый персонаж и он говорит, укажи его в speakers под именем "NEW"."""
+NEW_NPC_RULE"""
 
 
 def director_messages(
@@ -112,16 +123,19 @@ def director_messages(
     if encounter:
         spawn = (
             "Броском судьбы решено: в этой сцене должен появиться НОВЫЙ персонаж, "
-            "которого герой ещё не встречал. Заполни new_npc так, чтобы появление было "
-            "естественным для сцены. Отказаться (null) можно, только если это совсем невозможно."
+            "которого герой ещё не встречал. Добавь его в new_npcs так, чтобы появление было "
+            "естественным для сцены. Отказаться можно, только если это совсем невозможно."
         )
     else:
         spawn = (
-            "Новых персонажей сейчас не вводи (new_npc: null), кроме случая, когда игрок прямо "
-            "ищет или зовёт кого-то, кого ещё нет в списках."
+            "Случайных незнакомцев без причины сейчас не вводи. Но всех, кого приводит сам "
+            "ход истории (позвали, пришли на зов, откликнулись, вошли, заговорили), "
+            "обязательно перечисли в new_npcs."
         )
-    system = DIRECTOR_SYSTEM.replace("{max_speakers}", str(max_speakers)).replace(
-        "{player_markup}", PLAYER_MARKUP
+    system = (
+        DIRECTOR_SYSTEM.replace("{max_speakers}", str(max_speakers))
+        .replace("{player_markup}", PLAYER_MARKUP)
+        .replace("NEW_NPC_RULE", NEW_NPC_RULE)
     )
     user = "\n\n".join(
         x
@@ -159,10 +173,15 @@ CARDS_SYSTEM = (
 
 
 def card_messages(
-    world: Char, concept: str, role: str, existing_names: list[str]
+    world: Char, concept: str, role: str, existing_names: list[str], name: str = ""
 ) -> tuple[str, list[ChatMessage]]:
     parts = [world_block(world) if world.get("persona") else _world_only(world)]
     parts.append(f"# Задумка персонажа\n{concept or 'на твой выбор'}")
+    if name:
+        parts.append(
+            f"В истории этого персонажа уже называют «{name}». Если это имя, оставь его в name "
+            "как есть; если это только звание или занятие, дай имя, а звание добавь к нему."
+        )
     if role:
         parts.append(f"Роль: {role}")
     if existing_names:
@@ -178,6 +197,37 @@ def _world_only(world: Char) -> str:
     if world.get("description"):
         lines.append(world["description"])
     return "\n".join(lines)
+
+
+# ---------- Newcomer scan ----------
+# After the narrator has written the answer: did anyone without a card speak or act?
+
+SCAN_SYSTEM = """Ты летописец интерактивной истории и ведёшь список персонажей. Тебе дают \
+список персонажей, у которых уже есть карточки, и только что написанный фрагмент истории. \
+Найди в фрагменте всех, у кого карточки нет и кто в этой сцене присутствует и говорит или \
+действует: обращается к герою или к другим, отвечает, приходит на зов, вмешивается. \
+Безымянных («стражник», «старуха за прилавком») тоже включай, если они говорят или действуют. \
+Не включай тех, о ком только упоминают, кто лишь стоит в толпе фоном, а также самого героя \
+и персонажей из списка (даже если их назвали иначе: по прозвищу, по званию, только по имени).
+
+Ответь строго одним объектом JSON:
+{"characters": [{"name": "имя или как его называют в тексте", \
+"concept": "кто это и что он делает в сцене, 1 предложение", "role": "занятие или роль"}]}
+Если таких нет, верни {"characters": []}."""
+
+
+def scan_messages(world: Char, known: list[Char], text: str) -> tuple[str, list[ChatMessage]]:
+    persona_name = world.get("persona", {}).get("name", "Герой")
+    cast = [f"- {c.get('name', '?')}" + (f" ({c['role']})" if c.get("role") else "") for c in known]
+    user = "\n\n".join(
+        (
+            f"# Герой\n{persona_name}",
+            "# Персонажи с карточками\n" + ("\n".join(cast) or "- никого"),
+            f"# Фрагмент истории\n{text}",
+            "Верни только JSON.",
+        )
+    )
+    return SCAN_SYSTEM, [ChatMessage("user", user)]
 
 
 # ---------- NPC voice ----------
@@ -221,7 +271,7 @@ def narrator_messages(
     world: Char,
     companions: list[Char],
     encountered: list[Char],
-    newcomer: Char | None,
+    newcomers: list[Char],
     lore: list[Char],
     history: list[tuple[str, str]],
     action: str,
@@ -263,10 +313,10 @@ def narrator_messages(
     notes = [f"[Указания режиссёра, игроку не показывать]\n{plan.get('scene', '')}"]
     if plan.get("hook"):
         notes.append(f"Зацепка: {plan['hook']}")
-    if newcomer:
+    for c in newcomers:
         notes.append(
             "В сцене впервые появляется новый персонаж, представь его через то, что видит герой: "
-            + character_line(newcomer)
+            + character_line(c)
         )
     if voices:
         lines = "\n".join(f"{name}: {text}" for name, text in voices)
@@ -290,7 +340,8 @@ GOD_DIRECTOR_SYSTEM = """Ты режиссёр истории, которая р
 {
   "scene": "1-3 предложения: что сейчас происходит и к чему ведёт этот отрезок сцены",
   "lines": [{"speaker": "имя персонажа или NARRATOR", "intent": "что он хочет сказать или сделать"}],
-  "new_npc": null или {"concept": "кто это и зачем появляется", "role": "занятие или роль"},
+  "new_npcs": [{"name": "имя или как его называют", "concept": "кто это и зачем появляется", \
+"role": "занятие или роль"}],
   "hook": "необязательная зацепка или напряжение, которое стоит посеять"
 }
 В lines от 2 до {max_lines} реплик подряд. Персонажи отвечают друг другу; один и тот же \
@@ -299,8 +350,8 @@ GOD_DIRECTOR_SYSTEM = """Ты режиссёр истории, которая р
 (кто-то пришёл, что-то случилось, герои куда-то перешли), но не чаще одного раза за отрезок. \
 Сцена должна развиваться: споры, решения, тайны, перемещения; не топчись на месте и не \
 повторяй уже сказанное. Если в недавних событиях есть «Воля богов», события должны \
-немедленно ей подчиниться. Если появляется новый персонаж и он говорит, укажи его в lines \
-под именем "NEW"."""
+немедленно ей подчиниться.
+NEW_NPC_RULE"""
 
 
 def god_director_messages(
@@ -316,10 +367,14 @@ def god_director_messages(
     if encounter:
         spawn = (
             "Броском судьбы решено: в этом отрезке должен появиться НОВЫЙ персонаж, "
-            "которого герои ещё не встречали. Заполни new_npc и дай ему слово или появление."
+            "которого герои ещё не встречали. Добавь его в new_npcs и дай ему слово или появление."
         )
     else:
-        spawn = "Новых персонажей сейчас не вводи (new_npc: null)."
+        spawn = (
+            "Случайных незнакомцев без причины сейчас не вводи. Но если в недавних событиях "
+            "кого-то позвали, упомянули как идущего сюда или он уже пришёл, а карточки у него нет, "
+            "введи его сейчас через new_npcs."
+        )
     lines = ["# Действующие лица (рядом друг с другом)"]
     lines += [f"- {character_line(c)}" for c in cast]
     lines.append("\n# Встреченные ранее персонажи (не обязательно рядом)")
@@ -338,7 +393,9 @@ def god_director_messages(
         )
         if x
     )
-    system = GOD_DIRECTOR_SYSTEM.replace("{max_lines}", str(max_lines))
+    system = GOD_DIRECTOR_SYSTEM.replace("{max_lines}", str(max_lines)).replace(
+        "NEW_NPC_RULE", NEW_NPC_RULE.replace("speakers", "lines")
+    )
     return system, [ChatMessage("user", user)]
 
 

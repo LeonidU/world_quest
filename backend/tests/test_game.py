@@ -17,8 +17,9 @@ from tests.test_auth import register
 class FakeLLM:
     """Stands in for every role; records what each role was asked."""
 
-    def __init__(self, role: str, calls: list[tuple[str, str]], spawn: bool) -> None:
-        self.role, self.calls, self.spawn = role, calls, spawn
+    def __init__(self, role: str, calls: list[tuple[str, str]], box: dict[str, Any]) -> None:
+        self.role, self.calls, self.box = role, calls, box
+        self.spawn = box["spawn"]
 
     async def complete(self, system: str, messages: list[ChatMessage], **_: Any) -> str:
         self.calls.append((self.role, messages[-1].content))
@@ -28,6 +29,14 @@ class FakeLLM:
         self, system: str, messages: list[ChatMessage], **_: Any
     ) -> dict[str, Any]:
         self.calls.append((self.role, messages[-1].content))
+        if self.role == "director" and self.box.get("plan"):
+            return dict(self.box["plan"])
+        if "Фрагмент истории" in messages[-1].content:  # the newcomer scan
+            return {"characters": self.box.get("scan", [])}
+        if self.role == "npc_cards" and "Задумка персонажа" in messages[-1].content:
+            names = self.box.get("names")
+            if names:
+                return {"name": names.pop(0), "role": "r", "description": "d"}
         if self.role == "director":
             return {
                 "scene": "Амвросий прячет кодекс.",
@@ -54,7 +63,7 @@ def fake_llm(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     box: dict[str, Any] = {"calls": [], "spawn": False}
 
     def llm_for(us: UserSettings, role: str) -> FakeLLM:
-        return FakeLLM(role, box["calls"], box["spawn"])
+        return FakeLLM(role, box["calls"], box)
 
     monkeypatch.setattr(llm_settings, "llm_for", llm_for)
     return box
@@ -136,9 +145,10 @@ async def test_turn_streams_and_persists(client: AsyncClient, fake_llm: dict[str
     assert kinds[-1] == "done", events
     assert "".join(d["text"] for k, d in events if k == "delta") == "Свеча гаснет."
     roles = [role for role, _ in fake_llm["calls"]]
-    assert roles == ["director", "npc_voice", "narrator"]
+    # The card model checks the answer for newcomers last.
+    assert roles == ["director", "npc_voice", "narrator", "npc_cards"]
     # The narrator gets the director's plan and the NPC line.
-    narrator_prompt = fake_llm["calls"][-1][1]
+    narrator_prompt = fake_llm["calls"][2][1]
     assert "Амвросий прячет кодекс" in narrator_prompt and "Не здесь, странник" in narrator_prompt
 
     camp = events[-1][1]
@@ -192,7 +202,7 @@ def test_strip_speaker_and_markup_in_prompts() -> None:
     assert strip_speaker("*Кивает.* Грета знает.", "Грета") == "*Кивает.* Грета знает."
     world = {"title": "Т", "persona": {"name": "Ада"}}
     plan = {"scene": "s"}
-    system, _ = prompts.narrator_messages(world, [], [], None, [], [], "*Сажусь.* Привет", plan, [])
+    system, _ = prompts.narrator_messages(world, [], [], [], [], [], "*Сажусь.* Привет", plan, [])
     assert prompts.OUTPUT_MARKUP in system and prompts.PLAYER_MARKUP in system
     system, _ = prompts.director_messages(world, [], [], [], [], "x", False, 2)
     assert prompts.PLAYER_MARKUP in system and "{" in system
@@ -299,7 +309,7 @@ async def test_edit_player_line(client: AsyncClient, fake_llm: dict[str, Any]) -
     fake_llm["calls"].clear()
     events = sse((await client.post(f"/api/worlds/{wid}/campaign/regenerate")).text)
     assert events[-1][0] == "done", events
-    assert all("Стучу трижды" in prompt for _, prompt in fake_llm["calls"])
+    assert all("Стучу трижды" in prompt for _, prompt in fake_llm["calls"][:-1])
     assert any("Откройте!" in prompt for _, prompt in fake_llm["calls"])
     roles = [m["role"] for m in events[-1][1]["messages"]]
     assert roles == ["narrator", "player", "narrator", "player", "narrator"]
@@ -317,3 +327,75 @@ async def test_edit_player_line(client: AsyncClient, fake_llm: dict[str, Any]) -
         json={"text": "x"},
     )
     assert r.status_code == 404
+
+
+async def test_called_character_gets_a_card(client: AsyncClient, fake_llm: dict[str, Any]) -> None:
+    """One character calls another, who comes and speaks: the director forgot to declare
+    him, but a speaker without a card still gets one and his voice is heard."""
+    await register(client)
+    wid = (await client.get("/api/worlds")).json()[0]["id"]
+    fake_llm["plan"] = {
+        "scene": "Амвросий зовёт привратника, тот приходит.",
+        "speakers": [
+            {"name": "Брат Амвросий", "intent": "позвать привратника"},
+            {"name": "Привратник Ульрих", "intent": "ворчит, что его разбудили"},
+        ],
+        "new_npcs": [],
+    }
+    fake_llm["names"] = ["Привратник Ульрих"]
+    events = sse(
+        (await client.post(f"/api/worlds/{wid}/campaign/turn", json={"action": "Жду"})).text
+    )
+    assert events[-1][0] == "done", events
+    assert [d["name"] for k, d in events if k == "npc"] == ["Привратник Ульрих"]
+    camp = events[-1][1]
+    assert [c["name"] for c in camp["encountered"]] == ["Привратник Ульрих"]
+    assert [v["name"] for v in camp["messages"][-1]["meta"]["voices"]] == [
+        "Брат Амвросий",
+        "Привратник Ульрих",
+    ]
+    card_prompt = next(p for r, p in fake_llm["calls"] if r == "npc_cards")
+    assert "«Привратник Ульрих»" in card_prompt and "ворчит" in card_prompt
+
+
+async def test_declared_and_scanned_newcomers(
+    client: AsyncClient, fake_llm: dict[str, Any]
+) -> None:
+    """Several newcomers in one turn: one declared by the director under a title, one that
+    only the narrator brought in. Known characters found by the scan are not duplicated."""
+    await register(client)
+    wid = (await client.get("/api/worlds")).json()[0]["id"]
+    fake_llm["plan"] = {
+        "scene": "Стражник окликает героя.",
+        "speakers": [{"name": "стражник", "intent": "потребовать пропуск"}],
+        "new_npcs": [{"name": "стражник", "concept": "стражник у ворот", "role": "страж"}],
+    }
+    fake_llm["names"] = ["Ганс", "Старуха Марта"]
+    fake_llm["scan"] = [
+        {"name": "Ганс", "concept": "страж"},  # already got a card this turn
+        {"name": "Амвросий", "concept": "библиотекарь"},  # a companion, by first name
+        {"name": "старуха", "concept": "кричит из окна", "role": "горожанка"},
+    ]
+    events = sse(
+        (await client.post(f"/api/worlds/{wid}/campaign/turn", json={"action": "Иду"})).text
+    )
+    assert events[-1][0] == "done", events
+    camp = events[-1][1]
+    assert [c["name"] for c in camp["encountered"]] == ["Ганс", "Старуха Марта"]
+    # The guard, named "стражник" by the director, speaks with his new card.
+    assert [v["name"] for v in camp["messages"][-1]["meta"]["voices"]] == ["Ганс"]
+    assert len(camp["messages"][-1]["meta"]["newcomerIds"]) == 2
+
+    # Rewriting the answer forgets both newcomers.
+    fake_llm.update(plan=None, scan=[], names=[])
+    events = sse((await client.post(f"/api/worlds/{wid}/campaign/regenerate")).text)
+    assert events[-1][1]["encountered"] == []
+
+
+def test_card_rule_in_director_prompts() -> None:
+    world = {"title": "Т", "persona": {"name": "Ада"}}
+    system, msgs = prompts.director_messages(world, [], [], [], [], "x", False, 2)
+    assert prompts.NEW_NPC_RULE in system and "new_npcs" in system
+    assert "позвали" in msgs[0].content
+    system, _ = prompts.god_director_messages(world, [], [], [], [], False, 4)
+    assert "new_npcs" in system and "укажи в lines" in system

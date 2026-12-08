@@ -32,6 +32,8 @@ class GodLLM:
         self, system: str, messages: list[ChatMessage], **_: Any
     ) -> dict[str, Any]:
         self.box["calls"].append((self.role, system, messages[-1].content))
+        if self.role == "director" and self.box.get("lines"):
+            return {"scene": "s", "lines": self.box["lines"], "new_npcs": []}
         if self.role == "director":
             return {
                 "scene": "Спор о кодексе.",
@@ -140,3 +142,23 @@ async def test_god_mode_survives_edit(client: AsyncClient) -> None:
     w = (await client.get(f"/api/worlds/{wid}")).json()
     r = await client.put(f"/api/worlds/{wid}", json={**w, "godReplyLimit": 20})
     assert r.json()["godMode"] is True and r.json()["godReplyLimit"] == 20
+
+
+async def test_called_character_speaks_with_a_card(
+    client: AsyncClient, god_llm: dict[str, Any]
+) -> None:
+    """The director lets someone answer a call without declaring him: he still gets a
+    card, joins the encountered and speaks; in later rounds he is not created again."""
+    wid = await _world(client)
+    god_llm["lines"] = [
+        {"speaker": "Брат Амвросий", "intent": "позвать звонаря"},
+        {"speaker": "Звонарь Хуго", "intent": "откликнуться"},
+    ]
+    r = await client.post(f"/api/worlds/{wid}/campaign/auto", json={"limit": 4})
+    events = sse(r.text)
+    assert events[-1][0] == "done", events
+    assert [d["name"] for k, d in events if k == "npc"] == ["Звонарь Хуго"]
+    camp = events[-1][1]
+    assert [c["name"] for c in camp["encountered"]] == ["Звонарь Хуго"]
+    speakers = [(m["meta"] or {}).get("speaker") for m in camp["messages"]]
+    assert speakers == ["Брат Амвросий", "Звонарь Хуго"] * 2

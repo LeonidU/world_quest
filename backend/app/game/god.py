@@ -17,9 +17,10 @@ from app.game.engine import (
     Char,
     Event,
     LLMFactory,
-    _find,
-    generate_card,
+    create_cards,
     matching_lore,
+    newcomer_requests,
+    resolve,
     roll_encounter,
     strip_speaker,
 )
@@ -84,45 +85,37 @@ async def run_auto(
             log.warning("god director returned bad JSON: %s", exc)
             plan = {"scene": "", "error": str(exc)}
 
-        newcomer: Char | None = None
-        new_npc = plan.get("new_npc")
-        if isinstance(new_npc, dict) and new_npc.get("concept"):
+        # Everyone who enters gets a card: declared newcomers and unknown speakers alike.
+        planned = [
+            (str(ln.get("speaker", "")).strip(), str(ln.get("intent", "")))
+            for ln in plan.get("lines") or []
+            if isinstance(ln, dict)
+        ][: s.god_lines_per_round]
+        made: list[tuple[Char, Char]] = []
+        requests = newcomer_requests(plan, planned, cast + encountered)
+        if requests:
             yield Event("status", {"text": "Из полумрака кто-то выступает…"})
-            known = [c["name"] for c in cast + encountered]
-            try:
-                newcomer = await generate_card(
-                    llms("npc_cards"),
-                    inp.world,
-                    str(new_npc.get("concept", "")),
-                    str(new_npc.get("role", "")),
-                    known,
-                )
-            except LLMError as exc:
-                log.warning("card generation failed: %s", exc)
-                plan["new_npc_error"] = str(exc)
-            if newcomer and newcomer["name"].casefold() in {n.casefold() for n in known}:
-                plan["new_npc_error"] = (
-                    f"генератор повторил известного персонажа: {newcomer['name']}"
-                )
-                newcomer = None
-            if newcomer:
-                encountered.append(newcomer)
+            made, errors = await create_cards(
+                llms("npc_cards"), inp.world, requests, cast + encountered
+            )
+            if errors:
+                plan["new_npc_error"] = "; ".join(errors)
+            for _, card in made:
+                encountered.append(card)
+                yield Event("npc", card)
+            if made:
                 last_spawn = rounds
-                yield Event("npc", newcomer)
+        newcomer_ids = {c["id"] for _, c in made}
         yield Event("round", {"rounds": rounds, "lastSpawnRound": last_spawn})
 
-        # Who speaks: known characters, the newcomer as "NEW", or the narrator.
+        # Who speaks: known characters, newcomers, or the narrator.
         everyone = cast + encountered
         lines: list[tuple[Char | None, str]] = []
-        for ln in plan.get("lines") or []:
-            if not isinstance(ln, dict) or len(lines) >= s.god_lines_per_round:
-                continue
-            name = str(ln.get("speaker", "")).strip()
-            intent = str(ln.get("intent", ""))
+        for name, intent in planned:
             if name.upper() in (NARRATOR, "РАССКАЗЧИК"):
                 lines.append((None, intent))
                 continue
-            who = newcomer if name.upper() == "NEW" else _find(everyone, name)
+            who = resolve(name, everyone, made)
             if who is not None:
                 lines.append((who, intent))
         if not any(w is not None for w, _ in lines):
@@ -168,7 +161,7 @@ async def run_auto(
                 history.append(("narrator", text))
             if plan.get("error") or plan.get("new_npc_error"):
                 meta["director"] = {k: plan[k] for k in ("error", "new_npc_error") if plan.get(k)}
-            if newcomer and who is not None and who["id"] == newcomer["id"]:
+            if who is not None and who["id"] in newcomer_ids:
                 meta["newcomer"] = True
             written += 1
             yield Event("line", {"role": role, "text": text, "meta": meta})
