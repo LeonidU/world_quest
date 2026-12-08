@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     encounter_chance: float = 0.3  # chance per player turn once the cooldown has passed
     encounter_cooldown_turns: int = 3  # turns between two random encounters
     max_npc_speakers: int = 2  # NPC voices generated per turn
+    max_new_npcs: int = 3  # new character cards per turn (or god-mode round)
+    # After each answer, ask the card model whether anyone without a card spoke or acted.
+    npc_scan: bool = True
     # God mode: the director plans a short exchange of lines at a time.
     god_lines_per_round: int = 4
     history_messages: int = 30  # recent messages the LLM roles see

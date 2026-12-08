@@ -61,7 +61,8 @@ export type Backstage = {
   };
   voices?: { name: string; text: string }[];
   encounterRolled?: boolean;
-  newcomerId?: string | null;
+  newcomerId?: string | null; // answers written before several newcomers per turn
+  newcomerIds?: string[];
   /** On a player's line: it was corrected after it was sent. */
   edited?: boolean;
   /** God mode: who said an npc line, and what the director wanted from it. */

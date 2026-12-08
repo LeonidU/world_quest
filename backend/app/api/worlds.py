@@ -382,9 +382,13 @@ def _stream(user_id: uuid.UUID, world_id: uuid.UUID, action: str | None) -> Stre
                     history_msgs = msgs[:-2]
                     meta = replaced.meta or {}
                     last_spawn = int(meta.get("prevLastSpawnTurn", last_spawn))
-                    dropped = meta.get("newcomerId")
-                    companions = [x for x in state.get("companions", []) if x["id"] != dropped]
-                    encountered = [x for x in state.get("encountered", []) if x["id"] != dropped]
+                    dropped = set(meta.get("newcomerIds") or [])
+                    if meta.get("newcomerId"):  # answers written before several newcomers
+                        dropped.add(meta["newcomerId"])
+                    companions = [x for x in state.get("companions", []) if x["id"] not in dropped]
+                    encountered = [
+                        x for x in state.get("encountered", []) if x["id"] not in dropped
+                    ]
                 else:
                     turn_action = action
                     history_msgs = msgs
@@ -425,9 +429,9 @@ def _stream(user_id: uuid.UUID, world_id: uuid.UUID, action: str | None) -> Stre
                 else:
                     db.add(Message(campaign_id=c.id, seq=seq, role="player", text=turn_action))
                     seq += 1
-                newcomer = result["newcomer"]
-                if newcomer:
-                    encountered = [*encountered, newcomer]
+                newcomers = result["newcomers"]
+                if newcomers:
+                    encountered = [*encountered, *newcomers]
                     last_spawn = turn
                 db.add(
                     Message(
