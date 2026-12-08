@@ -3,6 +3,8 @@ import { Link, useParams } from "react-router";
 import {
   useAutoScene,
   useCampaign,
+  useDeleteCharacter,
+  useDeleteMessage,
   useEditMessage,
   useRestart,
   useSetCompanion,
@@ -190,6 +192,9 @@ function PlayerLine(props: {
   disabled: boolean;
   saving: boolean;
   onSave: (text: string, rewrite: boolean) => Promise<unknown>;
+  /** Asks to delete this line and everything after it. */
+  onDelete: () => void;
+  doomed: boolean;
 }) {
   const { message } = props;
   const [draft, setDraft] = useState<string | null>(null);
@@ -225,7 +230,7 @@ function PlayerLine(props: {
 
   if (draft === null) {
     return (
-      <div className="msg player">
+      <div className={props.doomed ? "msg player doomed" : "msg player"}>
         <div className="who-row">
           <span className="who">{props.personaName}</span>
           {message.meta?.edited && <small className="edited" title="Реплика исправлена после отправки">исправлено</small>}
@@ -238,6 +243,16 @@ function PlayerLine(props: {
             title="Исправить эту реплику"
           >
             Править
+          </button>
+          <button
+            type="button"
+            className="link line-delete"
+            disabled={props.disabled}
+            onClick={props.onDelete}
+            aria-label="Удалить реплику"
+            title="Стереть эту реплику и всё, что было после неё"
+          >
+            Удалить
           </button>
         </div>
         <Paragraphs text={message.text} />
@@ -295,6 +310,64 @@ function PlayerLine(props: {
   );
 }
 
+/** Asks before the chronicle is cut at a line: what goes cannot be brought back. */
+function RollbackConfirm(props: {
+  count: number;
+  busy: boolean;
+  error: string | null;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const later = props.count - 1;
+  return (
+    <div className="rollback-confirm" role="alertdialog" aria-label="Стереть часть летописи">
+      <p>
+        <strong>
+          Стереть эту запись{later > 0 ? ` и ${later} ${plural(later, "следующую", "следующие", "следующих")}` : ""}?
+        </strong>{" "}
+        Летопись вернётся к этому месту: уйдут и твои реплики, и ответы рассказчика, а персонажи,
+        появившиеся позже, исчезнут. Вернуть стёртое нельзя.
+      </p>
+      <div className="row">
+        <button type="button" className="danger" disabled={props.busy} onClick={props.onConfirm} autoFocus>
+          {props.busy ? "Стираем…" : "Стереть"}
+        </button>
+        <button type="button" className="ghost" disabled={props.busy} onClick={props.onCancel}>
+          Отмена
+        </button>
+      </div>
+      {props.error && <p className="error" role="alert">{props.error}</p>}
+    </div>
+  );
+}
+
+function plural(n: number, one: string, few: string, many: string) {
+  const d = n % 10;
+  const h = n % 100;
+  if (d === 1 && h !== 11) return one;
+  if (d >= 2 && d <= 4 && (h < 12 || h > 14)) return few;
+  return many;
+}
+
+/** God mode: the will of the gods the player sent; it can be taken back with what followed. */
+function GodWill(props: { message: Message; disabled: boolean; doomed: boolean; onDelete: () => void }) {
+  return (
+    <div className={props.doomed ? "god-will-row doomed" : "god-will-row"}>
+      <p className="msg system god-will">{props.message.text}</p>
+      <button
+        type="button"
+        className="link line-delete"
+        disabled={props.disabled}
+        onClick={props.onDelete}
+        aria-label="Удалить волю богов"
+        title="Стереть эту волю богов и всё, что было после неё"
+      >
+        Удалить
+      </button>
+    </div>
+  );
+}
+
 /** The turn being written right now: player's action, then narration as it streams in. */
 function LiveTurn({ progress, personaName }: { progress: TurnProgress; personaName: string }) {
   return (
@@ -324,6 +397,9 @@ export function GamePage() {
   const setCompanion = useSetCompanion(worldId);
   const updateCharacter = useUpdateCharacter(worldId);
   const editMessage = useEditMessage(worldId);
+  const deleteMessage = useDeleteMessage(worldId);
+  const deleteCharacter = useDeleteCharacter(worldId);
+  const [doomFrom, setDoomFrom] = useState<string | null>(null);
   const auto = useAutoScene(worldId);
 
   const [action, setAction] = useState("");
@@ -362,6 +438,15 @@ export function GamePage() {
   const canRegenerate = messages.at(-1)?.role === "narrator" && messages.at(-2)?.role === "player";
   // While an answer is being rewritten, hide the old one.
   const shown = turn.progress?.action === null ? messages.slice(0, -1) : messages;
+  // A line about to be deleted: it and everything after it are dimmed until confirmed.
+  const doomIndex = doomFrom === null || busy ? -1 : messages.findIndex((m) => m.id === doomFrom);
+  const askDelete = (id: string) => {
+    deleteMessage.reset();
+    setDoomFrom(id);
+  };
+  const confirmDelete = () => {
+    if (doomFrom) deleteMessage.mutate(doomFrom, { onSuccess: () => setDoomFrom(null) });
+  };
 
   const onSubmit = (e?: FormEvent) => {
     e?.preventDefault();
@@ -428,25 +513,50 @@ export function GamePage() {
             {shown.length === 0 && !busy && (
               <p className="muted">{god ? "Летопись пуста. Дай героям слово." : "Летопись пуста. Сделай первый шаг."}</p>
             )}
-            {shown.map((m) =>
-              m.role === "narrator" ? (
-                <NarratorMessage key={m.id} message={m} />
-              ) : m.role === "player" ? (
-                <PlayerLine
-                  key={m.id}
-                  message={m}
-                  personaName={world.data.persona.name}
-                  answersLast={m.id === answeredLineId}
-                  disabled={busy}
-                  saving={editMessage.isPending}
-                  onSave={saveLine(m.id)}
-                />
-              ) : m.role === "npc" ? (
-                <NpcLine key={m.id} message={m} />
-              ) : (
-                <p key={m.id} className={m.meta?.god ? "msg system god-will" : "msg system"}>{m.text}</p>
-              ),
-            )}
+            {shown.map((m, i) => {
+              const doomed = doomIndex >= 0 && i >= doomIndex;
+              const own = m.role === "player" || (m.role === "system" && !!m.meta?.god);
+              const line =
+                m.role === "narrator" ? (
+                  <NarratorMessage message={m} />
+                ) : m.role === "player" ? (
+                  <PlayerLine
+                    message={m}
+                    personaName={world.data.persona.name}
+                    answersLast={m.id === answeredLineId}
+                    disabled={busy || deleteMessage.isPending}
+                    saving={editMessage.isPending}
+                    onSave={saveLine(m.id)}
+                    onDelete={() => askDelete(m.id)}
+                    doomed={doomed}
+                  />
+                ) : m.role === "npc" ? (
+                  <NpcLine message={m} />
+                ) : m.meta?.god ? (
+                  <GodWill
+                    message={m}
+                    disabled={busy || deleteMessage.isPending}
+                    doomed={doomed}
+                    onDelete={() => askDelete(m.id)}
+                  />
+                ) : (
+                  <p className="msg system">{m.text}</p>
+                );
+              return (
+                <div key={m.id} className={doomed && !own ? "doomed" : undefined}>
+                  {line}
+                  {i === doomIndex && (
+                    <RollbackConfirm
+                      count={messages.length - doomIndex}
+                      busy={deleteMessage.isPending}
+                      error={deleteMessage.isError ? deleteMessage.error.message : null}
+                      onConfirm={confirmDelete}
+                      onCancel={() => setDoomFrom(null)}
+                    />
+                  )}
+                </div>
+              );
+            })}
             {turn.progress && <LiveTurn progress={turn.progress} personaName={world.data.persona.name} />}
             {auto.progress && <LiveLine progress={auto.progress} />}
             <div ref={endRef} />
@@ -544,6 +654,12 @@ export function GamePage() {
               isCompanion={companions.some((c) => c.id === open.id)}
               busy={setCompanion.isPending}
               onToggleCompanion={(join) => setCompanion.mutate({ id: open.id, join })}
+              inWorld={world.data.companions.some((c) => c.id === open.id)}
+              deleting={deleteCharacter.isPending}
+              deleteError={
+                deleteCharacter.isError && deleteCharacter.variables === open.id ? deleteCharacter.error.message : null
+              }
+              onDelete={() => deleteCharacter.mutate(open.id, { onSuccess: () => setOpenId(null) })}
               onClose={() => setOpenId(null)}
             />
           )}
@@ -598,10 +714,16 @@ function CharacterCard(props: {
   saveError: string | null;
   onSave: (card: Character, done: () => void) => void;
   onToggleCompanion: (join: boolean) => void;
+  /** An initial companion of the world: a restart brings them back. */
+  inWorld: boolean;
+  deleting: boolean;
+  deleteError: string | null;
+  onDelete: () => void;
   onClose: () => void;
 }) {
   const c = props.character;
   const [draft, setDraft] = useState<Character | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const set = (k: "name" | "role" | "description" | "personality") => (v: string) =>
     setDraft((d) => (d ? { ...d, [k]: v } : d));
 
@@ -667,7 +789,30 @@ function CharacterCard(props: {
         <button type="button" className="ghost" onClick={() => setDraft({ ...c })}>
           Править карточку
         </button>
+        {!confirming && (
+          <button type="button" className="ghost danger-ghost" onClick={() => setConfirming(true)}>
+            Удалить
+          </button>
+        )}
       </div>
+      {confirming && (
+        <div className="rollback-confirm" role="alertdialog" aria-label="Удалить персонажа">
+          <p>
+            <strong>Вычеркнуть персонажа «{c.name}» из этой истории?</strong> Карточка исчезнет, и
+            рассказчик перестанет его знать; уже сказанное останется в летописи.
+            {props.inWorld && " Начальный спутник останется в описании мира и вернётся, если начать заново."}
+          </p>
+          <div className="row">
+            <button type="button" className="danger" disabled={props.deleting} onClick={props.onDelete} autoFocus>
+              {props.deleting ? "Вычёркиваем…" : "Вычеркнуть"}
+            </button>
+            <button type="button" className="ghost" disabled={props.deleting} onClick={() => setConfirming(false)}>
+              Отмена
+            </button>
+          </div>
+          {props.deleteError && <p className="error" role="alert">{props.deleteError}</p>}
+        </div>
+      )}
     </Panel>
   );
 }

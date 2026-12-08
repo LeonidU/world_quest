@@ -67,6 +67,22 @@ export const editMessage = (worldId: string, messageId: string, text: string) =>
     }),
   );
 
+/** Removes a character from this playthrough; what they said stays in the chronicle. */
+export const deleteCharacter = (worldId: string, characterId: string) =>
+  unwrap<Campaign>(
+    api.DELETE("/api/worlds/{world_id}/campaign/characters/{character_id}", {
+      params: { path: { world_id: worldId, character_id: characterId } },
+    }),
+  );
+
+/** Deletes a player's line and everything written after it: the chronicle rolls back. */
+export const deleteMessage = (worldId: string, messageId: string) =>
+  unwrap<Campaign>(
+    api.DELETE("/api/worlds/{world_id}/campaign/messages/{message_id}", {
+      params: { path: { world_id: worldId, message_id: messageId } },
+    }),
+  );
+
 export type TurnEvent =
   | { kind: "status"; text: string }
   | { kind: "npc"; character: Character }

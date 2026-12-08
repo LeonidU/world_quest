@@ -84,6 +84,14 @@ export function useEditMessage(worldId: string) {
   );
 }
 
+export function useDeleteMessage(worldId: string) {
+  return useCampaignMutation(worldId, (id: string) => server.deleteMessage(worldId, id));
+}
+
+export function useDeleteCharacter(worldId: string) {
+  return useCampaignMutation(worldId, (id: string) => server.deleteCharacter(worldId, id));
+}
+
 /** Live state of a turn while the server streams it. */
 export type TurnProgress = {
   /** The player's action, or null when the last answer is being rewritten. */

@@ -152,7 +152,7 @@ async def run_auto(
             if not text:
                 log.warning("empty god-mode line from %s", name)
                 continue
-            meta: dict[str, Any] = {"intent": intent, "scene": scene}
+            meta: dict[str, Any] = {"intent": intent, "scene": scene, "round": rounds}
             if who is not None:
                 meta |= {"speaker": name, "characterId": who["id"]}
                 history.append(("npc", npc_history_text(name, text)))
