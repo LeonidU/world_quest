@@ -42,7 +42,10 @@ def world_block(world: Char) -> str:
         lines.append(f"Жанр и тон: {world['tone']}")
     if world.get("description"):
         lines.append(world["description"])
-    lines.append(f"\n# Герой игрока: {persona.get('name', 'странник')}")
+    if world.get("godMode"):
+        lines.append(f"\n# Главный герой: {persona.get('name', 'странник')} (его тоже играет ИИ)")
+    else:
+        lines.append(f"\n# Герой игрока: {persona.get('name', 'странник')}")
     for key, label in (
         ("summary", "Кто это"),
         ("appearance", "Внешность"),
@@ -68,8 +71,12 @@ def lore_block(entries: list[Char]) -> str:
 
 
 def transcript(history: list[tuple[str, str]], persona_name: str, limit: int = 12) -> str:
+    # An NPC line (god mode) already starts with the speaker's name.
     who = {"narrator": "Рассказчик", "player": persona_name, "system": "Событие"}
-    return "\n\n".join(f"{who.get(r, r)}: {t}" for r, t in history[-limit:]) or "(история пуста)"
+    return (
+        "\n\n".join(t if r == "npc" else f"{who.get(r, r)}: {t}" for r, t in history[-limit:])
+        or "(история пуста)"
+    )
 
 
 # ---------- Director ----------
@@ -249,6 +256,8 @@ def narrator_messages(
             msgs.append(ChatMessage("assistant", text))
         elif role == "player":
             msgs.append(ChatMessage("user", text))
+        elif role == "npc":
+            msgs.append(ChatMessage("user", f"[Реплика персонажа] {text}"))
         else:
             msgs.append(ChatMessage("user", f"[Событие: {text}]"))
     notes = [f"[Указания режиссёра, игроку не показывать]\n{plan.get('scene', '')}"]
@@ -267,6 +276,151 @@ def narrator_messages(
         )
     msgs.append(ChatMessage("user", action + "\n\n" + "\n\n".join(notes)))
     return system, msgs
+
+
+# ---------- God mode ----------
+# Every character, the persona included, is played by the LLM; the user only watches
+# (and may send a "will of the gods" between runs).
+
+GOD_DIRECTOR_SYSTEM = """Ты режиссёр истории, которая разворачивается сама: всеми персонажами, \
+включая главного героя, управляет ИИ, а человек только наблюдает, как бог. Ты не пишешь \
+художественный текст: ты решаешь, кто говорит следующим, чего он хочет и куда движется сцена.
+
+Ответь строго одним объектом JSON такого вида:
+{
+  "scene": "1-3 предложения: что сейчас происходит и к чему ведёт этот отрезок сцены",
+  "lines": [{"speaker": "имя персонажа или NARRATOR", "intent": "что он хочет сказать или сделать"}],
+  "new_npc": null или {"concept": "кто это и зачем появляется", "role": "занятие или роль"},
+  "hook": "необязательная зацепка или напряжение, которое стоит посеять"
+}
+В lines от 2 до {max_lines} реплик подряд. Персонажи отвечают друг другу; один и тот же \
+персонаж не говорит дважды подряд. Говорят только те, кто сейчас рядом. NARRATOR — это \
+короткое описание событий и обстановки от автора; вставляй его, когда сцене нужно движение \
+(кто-то пришёл, что-то случилось, герои куда-то перешли), но не чаще одного раза за отрезок. \
+Сцена должна развиваться: споры, решения, тайны, перемещения; не топчись на месте и не \
+повторяй уже сказанное. Если в недавних событиях есть «Воля богов», события должны \
+немедленно ей подчиниться. Если появляется новый персонаж и он говорит, укажи его в lines \
+под именем "NEW"."""
+
+
+def god_director_messages(
+    world: Char,
+    cast: list[Char],
+    encountered: list[Char],
+    lore: list[Char],
+    history: list[tuple[str, str]],
+    encounter: bool,
+    max_lines: int,
+) -> tuple[str, list[ChatMessage]]:
+    persona_name = world.get("persona", {}).get("name", "Герой")
+    if encounter:
+        spawn = (
+            "Броском судьбы решено: в этом отрезке должен появиться НОВЫЙ персонаж, "
+            "которого герои ещё не встречали. Заполни new_npc и дай ему слово или появление."
+        )
+    else:
+        spawn = "Новых персонажей сейчас не вводи (new_npc: null)."
+    lines = ["# Действующие лица (рядом друг с другом)"]
+    lines += [f"- {character_line(c)}" for c in cast]
+    lines.append("\n# Встреченные ранее персонажи (не обязательно рядом)")
+    lines += [f"- {character_line(c)}" for c in encountered] or ["- никого"]
+    last = next((t.split(":", 1)[0] for r, t in reversed(history) if r == "npc"), "")
+    user = "\n\n".join(
+        x
+        for x in (
+            _world_only(world),
+            "\n".join(lines),
+            lore_block(lore),
+            "# Недавние события\n" + transcript(history, persona_name, limit=20),
+            f"Последним говорил: {last}. Начни с другого персонажа." if last else "",
+            f"# Появление персонажей\n{spawn}",
+            "Верни только JSON.",
+        )
+        if x
+    )
+    system = GOD_DIRECTOR_SYSTEM.replace("{max_lines}", str(max_lines))
+    return system, [ChatMessage("user", user)]
+
+
+def god_voice_messages(
+    world: Char,
+    character: Char,
+    history: list[tuple[str, str]],
+    scene: str,
+    intent: str,
+) -> tuple[str, list[ChatMessage]]:
+    persona_name = world.get("persona", {}).get("name", "Герой")
+    system = (
+        f"Ты играешь роль персонажа по имени {character.get('name')} в истории, которая "
+        "разворачивается сама: остальных персонажей играют другие. "
+        "Говори только за этого персонажа: его реплика и, если нужно, короткое действие. "
+        "1-3 предложения, без описаний от автора и без реплик и действий за других. "
+        "Отвечай на то, что сказали последним, держи характер и манеру речи, двигай разговор "
+        "вперёд и не повторяй уже сказанное. Персонаж знает только то, что мог узнать сам. "
+        + OUTPUT_MARKUP
+        + " Пример: *Щурится и откладывает прялку.* Поздно ты, путник. "
+        "Имя персонажа перед репликой не пиши. " + LANGUAGE + "\n\n"
+        f"# Карточка персонажа\n{character_line(character)}\n\n{_world_only(world)}"
+    )
+    user = "\n\n".join(
+        (
+            "# Недавние события\n" + transcript(history, persona_name, limit=12),
+            f"# Сцена\n{scene or 'продолжается'}",
+            f"# Что ты хочешь сказать или сделать\n{intent or 'отреагируй по характеру'}",
+            "Ответь репликой персонажа.",
+        )
+    )
+    return system, [ChatMessage("user", user)]
+
+
+def god_narrator_messages(
+    world: Char,
+    cast: list[Char],
+    lore: list[Char],
+    history: list[tuple[str, str]],
+    scene: str,
+    intent: str,
+) -> tuple[str, list[ChatMessage]]:
+    persona_name = world.get("persona", {}).get("name", "Герой")
+    system = "\n\n".join(
+        x
+        for x in (
+            "Ты рассказчик истории, которая разворачивается сама: за персонажей говорят другие, "
+            "а ты коротко описываешь события и обстановку в третьем лице. Один абзац, 1-4 "
+            "предложения. Не пиши реплик персонажей и не решай за них, что они скажут. "
+            "Пиши живо и конкретно, без списков и пометок вне текста. "
+            + OUTPUT_MARKUP
+            + " "
+            + LANGUAGE,
+            _world_only(world),
+            "# Действующие лица\n" + "\n".join(f"- {character_line(c)}" for c in cast),
+            lore_block(lore),
+        )
+        if x
+    )
+    user = "\n\n".join(
+        (
+            "# Недавние события\n" + transcript(history, persona_name, limit=12),
+            f"# Сцена\n{scene or 'продолжается'}",
+            f"# Что должно произойти сейчас\n{intent or 'сдвинь сцену вперёд'}",
+            "Напиши описание.",
+        )
+    )
+    return system, [ChatMessage("user", user)]
+
+
+def persona_character(world: Char) -> Char:
+    """The persona as a character card, for god mode where the LLM plays it."""
+    p = world.get("persona", {})
+    description = " ".join(x for x in (p.get("appearance", ""), p.get("backstory", "")) if x)
+    return {
+        "id": "persona",
+        "name": p.get("name") or "Герой",
+        "role": p.get("summary", ""),
+        "description": description,
+        "personality": "",
+        "origin": "initial",
+    }
 
 
 def dump(value: Any) -> str:

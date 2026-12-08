@@ -7,6 +7,7 @@ import type {
   Campaign,
   Character,
   ConnectionCheck,
+  Message,
   ProviderInput,
   ProviderKind,
   Settings,
@@ -71,27 +72,23 @@ export type TurnEvent =
   | { kind: "npc"; character: Character }
   | { kind: "delta"; text: string };
 
-/**
- * Plays one turn (action) or rewrites the last answer (action = null).
- * Reports progress through onEvent and resolves with the saved campaign.
- */
-export async function streamTurn(
-  worldId: string,
-  action: string | null,
-  onEvent: (e: TurnEvent) => void,
+/** Reads server-sent events from a POST and resolves with the campaign of the "done" event. */
+async function streamEvents(
+  url: string,
+  body: unknown,
+  onEvent: (event: string, payload: Record<string, unknown>) => void,
   signal?: AbortSignal,
 ): Promise<Campaign> {
-  const base = `/api/worlds/${encodeURIComponent(worldId)}/campaign/`;
-  const res = await globalThis.fetch(action === null ? base + "regenerate" : base + "turn", {
+  const res = await globalThis.fetch(url, {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-    body: action === null ? undefined : JSON.stringify({ action }),
+    body: body === undefined ? undefined : JSON.stringify(body),
     signal,
   });
   if (!res.ok || !res.body) {
-    const body: unknown = await res.json().catch(() => null);
-    throw new Error(errorMessage(body, `Сервер ответил ${res.status}`));
+    const err: unknown = await res.json().catch(() => null);
+    throw new Error(errorMessage(err, `Сервер ответил ${res.status}`));
   }
 
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -110,14 +107,71 @@ export async function streamTurn(
         if (line.startsWith("event:")) event = line.slice(6).trim();
         else if (line.startsWith("data:")) data += line.slice(5).trim();
       }
-      const payload = data ? JSON.parse(data) : {};
+      if (!data) continue; // keep-alive comments
+      const payload = JSON.parse(data);
       if (event === "done") return payload as Campaign;
       if (event === "error") throw new Error(payload.message ?? "Рассказчик молчит");
-      if (event === "status" || event === "delta") onEvent({ kind: event, text: payload.text });
-      if (event === "npc") onEvent({ kind: "npc", character: payload as Character });
+      onEvent(event, payload);
     }
   }
   throw new Error("Соединение оборвалось до конца ответа");
+}
+
+const campaignUrl = (worldId: string, action: string) =>
+  `/api/worlds/${encodeURIComponent(worldId)}/campaign/${action}`;
+
+/**
+ * Plays one turn (action) or rewrites the last answer (action = null).
+ * Reports progress through onEvent and resolves with the saved campaign.
+ */
+export function streamTurn(
+  worldId: string,
+  action: string | null,
+  onEvent: (e: TurnEvent) => void,
+  signal?: AbortSignal,
+): Promise<Campaign> {
+  return streamEvents(
+    campaignUrl(worldId, action === null ? "regenerate" : "turn"),
+    action === null ? undefined : { action },
+    (event, payload) => {
+      if (event === "status" || event === "delta") onEvent({ kind: event, text: String(payload.text ?? "") });
+      if (event === "npc") onEvent({ kind: "npc", character: payload as unknown as Character });
+    },
+    signal,
+  );
+}
+
+export type AutoEvent =
+  | { kind: "status"; text: string }
+  | { kind: "npc"; character: Character }
+  | { kind: "lineStart"; role: "npc" | "narrator"; name: string }
+  | { kind: "delta"; text: string }
+  /** A finished line, already saved on the server. */
+  | { kind: "line"; message: Message };
+
+/**
+ * God mode: lets the characters talk for up to `limit` lines (the world's own limit when
+ * empty), after an optional "will of the gods". Aborting the signal stops the scene;
+ * every finished line is already saved.
+ */
+export function streamAuto(
+  worldId: string,
+  options: { limit?: number; direction?: string },
+  onEvent: (e: AutoEvent) => void,
+  signal?: AbortSignal,
+): Promise<Campaign> {
+  return streamEvents(
+    campaignUrl(worldId, "auto"),
+    options,
+    (event, payload) => {
+      if (event === "status" || event === "delta") onEvent({ kind: event, text: String(payload.text ?? "") });
+      else if (event === "npc") onEvent({ kind: "npc", character: payload as unknown as Character });
+      else if (event === "line_start")
+        onEvent({ kind: "lineStart", role: payload.role as "npc" | "narrator", name: String(payload.name ?? "") });
+      else if (event === "line") onEvent({ kind: "line", message: payload as unknown as Message });
+    },
+    signal,
+  );
 }
 
 /* ---------- NPC card generation ---------- */

@@ -41,12 +41,16 @@ class World(UUIDPk, Timestamped, Base):
     lorebook: Mapped[list[JSON]] = mapped_column(JSONB, default=list)
     persona: Mapped[JSON] = mapped_column(JSONB, default=dict)
     companions: Mapped[list[JSON]] = mapped_column(JSONB, default=list)
+    # God mode: the persona is one more NPC and the characters talk among themselves.
+    god_mode: Mapped[bool] = mapped_column(default=False, server_default="false")
+    god_reply_limit: Mapped[int] = mapped_column(Integer, default=12, server_default="12")
 
 
 class Campaign(UUIDPk, Timestamped, Base):
     """One playthrough of a world. For now a world has exactly one.
 
-    state: {companions: [Character], encountered: [Character], lastSpawnTurn: int}
+    state: {companions: [Character], encountered: [Character], lastSpawnTurn: int,
+            godRounds: int (god mode: director rounds so far, the "turns" of encounters)}
     """
 
     __tablename__ = "campaigns"
@@ -64,7 +68,7 @@ class Message(UUIDPk, Base):
         ForeignKey("campaigns.id", ondelete="CASCADE"), index=True
     )
     seq: Mapped[int] = mapped_column(Integer)
-    role: Mapped[str] = mapped_column(String(16))  # narrator | player | system
+    role: Mapped[str] = mapped_column(String(16))  # narrator | player | system | npc
     text: Mapped[str] = mapped_column(Text)
     # Behind the scenes: director's plan, NPC lines, encounter roll. Shown in the UI for debugging.
     meta: Mapped[JSON | None] = mapped_column(JSONB, nullable=True)

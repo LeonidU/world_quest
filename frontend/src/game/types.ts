@@ -39,6 +39,10 @@ export type World = {
   lorebook: LoreEntry[];
   persona: Persona;
   companions: Character[];
+  /** God mode: the persona is played by the LLM too and the characters talk on their own. */
+  godMode: boolean;
+  /** Lines one god-mode run writes unless the user asks for another number. */
+  godReplyLimit: number;
   createdAt: string;
 };
 
@@ -60,11 +64,19 @@ export type Backstage = {
   newcomerId?: string | null;
   /** On a player's line: it was corrected after it was sent. */
   edited?: boolean;
+  /** God mode: who said an npc line, and what the director wanted from it. */
+  speaker?: string;
+  characterId?: string;
+  intent?: string;
+  scene?: string;
+  /** God mode: a "will of the gods" note. */
+  god?: boolean;
 };
 
 export type Message = {
   id: string;
-  role: "narrator" | "player" | "system";
+  /** npc: a character's own line, written in god mode. */
+  role: "narrator" | "player" | "system" | "npc";
   text: string;
   createdAt: string;
   meta?: Backstage | null;

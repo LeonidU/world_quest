@@ -699,3 +699,54 @@ input[type="range"] { padding: 0; box-shadow: none; border: 0; background: none;
   word-break: break-word;
 }
 .provider-note { margin: 0; align-self: end; }
+
+/* ---------- God mode ---------- */
+.msg.npc {
+  clear: both; /* a narrator's drop cap must not push the next speaker aside */
+  padding: 6px 0 6px 18px;
+  border-left: 2px solid var(--c-gold);
+  color: var(--c-vellum);
+}
+.msg.npc p { margin: 0; }
+.msg.npc .who {
+  display: block;
+  font-family: var(--font-heading);
+  font-size: 0.9rem;
+  letter-spacing: 0.1em;
+  color: var(--c-gold-bright);
+}
+.msg.npc .backstage { margin-top: 4px; }
+.msg.system.god-will { color: var(--c-gold-bright); }
+.msg.system.god-will::before, .msg.system.god-will::after { content: " ☩ "; color: var(--c-gold); }
+.god-badge {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 8px;
+  font-family: var(--font-heading);
+  font-size: 0.8rem;
+  letter-spacing: 0.08em;
+  color: var(--c-gold-bright);
+  border: 1px solid var(--c-gold);
+  border-radius: 2px;
+  background: var(--c-candle);
+}
+.god-controls .god-limit-inline { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 0.9rem; }
+.god-controls .god-limit-inline input { width: 4.5em; padding: 4px 6px; }
+.god-controls .god-count { text-align: center; }
+.persona-card { cursor: default; }
+.persona-card em a { font-size: 0.9rem; }
+
+.god-mode {
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--c-mortar);
+  background: var(--c-night);
+}
+.god-mode.on { border-left-color: var(--c-gold); background: var(--c-candle); }
+.god-mode label.check { display: flex; flex-direction: row; align-items: flex-start; gap: 10px; cursor: pointer; }
+.god-mode .check input { width: auto; margin-top: 4px; accent-color: var(--c-gold); }
+.god-mode .check span { display: flex; flex-direction: column; gap: 2px; }
+.god-mode .check strong { font-family: var(--font-heading); font-weight: 400; letter-spacing: 0.06em; color: var(--c-gold-bright); }
+.god-mode .god-limit { display: flex; flex-direction: column; gap: 4px; margin: 12px 0 0 26px; max-width: 260px; }
+.god-mode .god-limit input { width: 7em; }

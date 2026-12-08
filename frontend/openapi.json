@@ -794,6 +794,56 @@
         }
       }
     },
+    "/api/worlds/{world_id}/campaign/auto": {
+      "post": {
+        "tags": [
+          "worlds"
+        ],
+        "summary": "Auto Scene",
+        "description": "God mode: the characters talk among themselves for up to `limit` lines.\n\nServer-sent events: status, npc (a newcomer), line_start {role, name, characterId},\ndelta (text of the line being written), line (a saved message: the will of the gods,\nif one was sent, then every finished line), then done (campaign)\nor error. Every line is saved as soon as it is written, so closing the connection\nstops the scene and keeps what was said.",
+        "operationId": "auto_scene",
+        "parameters": [
+          {
+            "name": "world_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "World Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutoRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/event-stream": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/characters/generate": {
       "post": {
         "tags": [
@@ -838,6 +888,32 @@
   },
   "components": {
     "schemas": {
+      "AutoRequest": {
+        "properties": {
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 200.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "direction": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Direction",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "AutoRequest",
+        "description": "Starts or continues a god-mode scene."
+      },
       "CampaignOut": {
         "properties": {
           "worldId": {
@@ -1118,7 +1194,8 @@
             "enum": [
               "narrator",
               "player",
-              "system"
+              "system",
+              "npc"
             ],
             "title": "Role"
           },
@@ -1569,6 +1646,18 @@
             "type": "array",
             "maxItems": 50,
             "title": "Companions"
+          },
+          "godMode": {
+            "type": "boolean",
+            "title": "Godmode",
+            "default": false
+          },
+          "godReplyLimit": {
+            "type": "integer",
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "title": "Godreplylimit",
+            "default": 12
           }
         },
         "type": "object",
@@ -1622,6 +1711,18 @@
             "type": "array",
             "maxItems": 50,
             "title": "Companions"
+          },
+          "godMode": {
+            "type": "boolean",
+            "title": "Godmode",
+            "default": false
+          },
+          "godReplyLimit": {
+            "type": "integer",
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "title": "Godreplylimit",
+            "default": 12
           },
           "id": {
             "type": "string",

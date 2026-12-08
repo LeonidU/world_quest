@@ -32,11 +32,13 @@ const WORLD = {
     { id: "c1", name: "Брат Амвросий", role: "Хранитель", description: "", personality: "", origin: "initial" },
     { id: "c2", name: "Ильза", role: "Травница", description: "", personality: "", origin: "initial" },
   ],
+  godMode: false,
+  godReplyLimit: 12,
   createdAt: "2026-12-06T12:00:00Z",
 };
 
 type Json = Record<string, unknown>;
-let db: { worlds: Json[]; campaign: Json; settings: Json; lastSettingsBody: string };
+let db: { worlds: Json[]; campaign: Json; settings: Json; lastSettingsBody: string; lastAutoBody?: string };
 
 function freshDb() {
   return {
@@ -92,6 +94,29 @@ async function fakeServer(input: RequestInfo | URL, init?: RequestInit): Promise
       ["status", { text: "Режиссёр обдумывает сцену…" }],
       ["delta", { text: "Свеча " }],
       ["delta", { text: "гаснет." }],
+      ["done", db.campaign],
+    ]
+      .map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`)
+      .join("");
+    return new Response(sse, { headers: { "Content-Type": "text/event-stream" } });
+  }
+  if (key === "POST /api/worlds/w1/campaign/auto") {
+    db.lastAutoBody = body!;
+    const { direction } = JSON.parse(body!);
+    if (direction) campaign.messages.push({ id: "g", role: "system", text: `Воля богов: ${direction}`, createdAt: "", meta: { god: true } });
+    const said = [
+      { id: "l1", role: "npc", text: "*Хмурится.* Кто там?", createdAt: "", meta: { speaker: "Мартин", characterId: "persona", intent: "спросить" } },
+      { id: "l2", role: "npc", text: "Не открывай.", createdAt: "", meta: { speaker: "Брат Амвросий", characterId: "c1", intent: "предостеречь" } },
+    ];
+    campaign.messages.push(...said);
+    const sse = [
+      ["status", { text: "Режиссёр обдумывает сцену…" }],
+      ["line_start", { role: "npc", name: "Мартин", characterId: "persona" }],
+      ["delta", { text: "*Хмурится.* Кто там?" }],
+      ["line", said[0]],
+      ["line_start", { role: "npc", name: "Брат Амвросий", characterId: "c1" }],
+      ["delta", { text: "Не открывай." }],
+      ["line", said[1]],
       ["done", db.campaign],
     ]
       .map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`)
@@ -199,6 +224,47 @@ describe("world creation", () => {
 
     expect(await screen.findByRole("heading", { name: "Соляные копи" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Грета/ })).toBeInTheDocument();
+  });
+});
+
+describe("god mode", () => {
+  it("is switched on when the world is created", async () => {
+    renderApp("/worlds/new");
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText(/^Имя/), "Ганс");
+    await user.click(screen.getByRole("checkbox", { name: /Режим Бога/ }));
+    const limit = screen.getByLabelText(/Реплик за одну сцену/);
+    await user.clear(limit);
+    await user.type(limit, "30");
+    await user.click(screen.getByRole("tab", { name: /Мир/ }));
+    await user.type(screen.getByLabelText("Название"), "Соляные копи");
+    await user.type(screen.getByLabelText("Описание мира"), "Подземный город шахтёров.");
+    await user.click(screen.getByRole("button", { name: "Создать мир" }));
+
+    expect(await screen.findByRole("heading", { name: "Соляные копи" })).toBeInTheDocument();
+    expect(db.worlds[0]).toMatchObject({ godMode: true, godReplyLimit: 30 });
+    expect(screen.getByText("Режим Бога")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Твой ход")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Лимит реплик")).toHaveValue(30);
+  });
+
+  it("lets the characters talk with the will of the gods and a limit", async () => {
+    db.worlds[0] = { ...db.worlds[0], godMode: true, godReplyLimit: 5 };
+    renderApp("/worlds/w1/play");
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Воля богов"), "В ворота стучат");
+    const limit = screen.getByLabelText("Лимит реплик");
+    await user.clear(limit);
+    await user.type(limit, "2");
+    await user.click(screen.getByRole("button", { name: "Пусть говорят" }));
+
+    expect(await screen.findByText("Не открывай.")).toBeInTheDocument();
+    expect(JSON.parse(db.lastAutoBody!)).toEqual({ limit: 2, direction: "В ворота стучат" });
+    expect(screen.getByText("Воля богов: В ворота стучат")).toBeInTheDocument();
+    const lines = document.querySelectorAll(".msg.npc .who");
+    expect(Array.from(lines, (x) => x.textContent)).toEqual(["Мартин", "Брат Амвросий"]);
+    expect(screen.getByRole("button", { name: "Продолжить" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Главный герой" })).toBeInTheDocument();
   });
 });
 

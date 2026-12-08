@@ -96,6 +96,8 @@ const EMPTY_DRAFT: WorldDraft = {
   opening: "",
   lorebook: [],
   companions: [],
+  godMode: false,
+  godReplyLimit: 12,
 };
 
 function WorldForm(props: {
@@ -119,13 +121,25 @@ function WorldForm(props: {
   const [opening, setOpening] = useState(init.opening);
   const [lorebook, setLorebook] = useState<LoreEntry[]>(init.lorebook);
   const [companions, setCompanions] = useState<Character[]>(init.companions);
+  const [godMode, setGodMode] = useState(init.godMode);
+  const [godReplyLimit, setGodReplyLimit] = useState(init.godReplyLimit);
   const [errors, setErrors] = useState<Errors>({});
 
   const stepIndex = STEPS.findIndex((s) => s.key === step);
 
   const onSubmit = (ev: FormEvent) => {
     ev.preventDefault();
-    const draft: WorldDraft = { persona, title, tone, description, opening, lorebook, companions };
+    const draft: WorldDraft = {
+      persona,
+      title,
+      tone,
+      description,
+      opening,
+      lorebook,
+      companions,
+      godMode,
+      godReplyLimit: Math.min(200, Math.max(1, Math.round(godReplyLimit) || 12)),
+    };
     const found = validate(draft);
     setErrors(found);
     const bad = stepOf(found);
@@ -169,6 +183,13 @@ function WorldForm(props: {
           {step === "persona" && (
             <fieldset>
               <legend>Странник</legend>
+              <GodModeToggle
+                on={godMode}
+                limit={godReplyLimit}
+                editing={editing}
+                onToggle={setGodMode}
+                onLimit={setGodReplyLimit}
+              />
               <Field label="Имя" error={errors.personaName}>
                 <input value={persona.name} onChange={(e) => setP("name")(e.target.value)} placeholder="Мартин из Вормса" />
               </Field>
@@ -258,6 +279,45 @@ function WorldForm(props: {
         )}
       </form>
     </AppShell>
+  );
+}
+
+/** God mode: the persona becomes one more NPC and the characters talk on their own. */
+function GodModeToggle(props: {
+  on: boolean;
+  limit: number;
+  editing: boolean;
+  onToggle: (on: boolean) => void;
+  onLimit: (n: number) => void;
+}) {
+  return (
+    <div className={props.on ? "god-mode on" : "god-mode"}>
+      <label className="check">
+        <input type="checkbox" checked={props.on} onChange={(e) => props.onToggle(e.target.checked)} />
+        <span>
+          <strong>Режим Бога</strong>
+          <small className="hint">
+            Странником тоже управляет ИИ: он становится ещё одним персонажем, а ты наблюдаешь, как герои говорят
+            друг с другом, пока ты их не остановишь или не кончится лимит реплик. Между сценами можно ниспослать
+            «волю богов».
+            {props.editing && " В идущей игре режим сменится сразу, летопись сохранится."}
+          </small>
+        </span>
+      </label>
+      {props.on && (
+        <label className="god-limit">
+          Реплик за одну сцену
+          <input
+            type="number"
+            min={1}
+            max={200}
+            value={props.limit}
+            onChange={(e) => props.onLimit(Number(e.target.value))}
+          />
+          <small className="hint">Перед каждым запуском число можно поменять на экране игры.</small>
+        </label>
+      )}
+    </div>
   );
 }
 

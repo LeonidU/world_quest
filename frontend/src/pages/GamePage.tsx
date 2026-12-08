@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import { Link, useParams } from "react-router";
 import {
+  useAutoScene,
   useCampaign,
   useEditMessage,
   useRestart,
@@ -8,6 +9,7 @@ import {
   useTurn,
   useUpdateCharacter,
   useWorld,
+  type AutoProgress,
   type TurnProgress,
 } from "../game/hooks";
 import type { Backstage, Character, Message } from "../game/types";
@@ -16,11 +18,126 @@ import { RichText as Paragraphs } from "../game/RichText";
 import { AppShell, Panel } from "../ui";
 
 function NarratorMessage({ message }: { message: Message }) {
+  const meta = message.meta;
   return (
     <div className="msg narrator manuscript">
       <Paragraphs text={message.text} />
-      {message.meta && <BackstageNotes meta={message.meta} />}
+      {meta && (meta.intent !== undefined ? <GodNotes meta={meta} /> : <BackstageNotes meta={meta} />)}
     </div>
+  );
+}
+
+/** God mode: a character's own line. */
+function NpcLine({ message }: { message: Message }) {
+  return (
+    <div className="msg npc">
+      <span className="who">{message.meta?.speaker ?? "?"}</span>
+      <Paragraphs text={message.text} />
+      {message.meta && <GodNotes meta={message.meta} />}
+    </div>
+  );
+}
+
+/** God mode: what the director wanted from a line. */
+function GodNotes({ meta }: { meta: Backstage }) {
+  if (!meta.intent && !meta.scene && !meta.director) return null;
+  return (
+    <details className="backstage">
+      <summary>За кулисами</summary>
+      {meta.scene && <p><em>Сцена:</em> {meta.scene}</p>}
+      {meta.intent && <p><em>Замысел:</em> {meta.intent}</p>}
+      {meta.director?.error && <p className="error">Режиссёр: {meta.director.error}</p>}
+      {meta.director?.new_npc_error && <p className="error">Генератор карточек: {meta.director.new_npc_error}</p>}
+    </details>
+  );
+}
+
+/** God mode: the line being written right now. */
+function LiveLine({ progress }: { progress: AutoProgress }) {
+  const cur = progress.current;
+  return (
+    <>
+      {cur && cur.role === "npc" && (
+        <div className="msg npc">
+          <span className="who">{cur.name}</span>
+          <Paragraphs text={cur.text || "…"} />
+        </div>
+      )}
+      {cur && cur.role === "narrator" && cur.text && (
+        <div className="msg narrator manuscript">
+          <Paragraphs text={cur.text} />
+        </div>
+      )}
+      {progress.status && <p className="msg pending">{progress.status}</p>}
+    </>
+  );
+}
+
+/** God mode: watch the characters, start and stop the scene, send the will of the gods. */
+function GodControls(props: {
+  defaultLimit: number;
+  started: boolean;
+  progress: AutoProgress | null;
+  onRun: (limit: number, direction: string) => Promise<boolean>;
+  onStop: () => void;
+}) {
+  const [limit, setLimit] = useState(props.defaultLimit);
+  const [direction, setDirection] = useState("");
+  const busy = props.progress !== null;
+  const start = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (busy) return;
+    const n = Math.min(200, Math.max(1, Math.round(limit) || props.defaultLimit));
+    const text = direction.trim();
+    setDirection("");
+    void props.onRun(n, text).then((ok) => {
+      if (!ok && text) setDirection(text);
+    });
+  };
+  return (
+    <form className="turn god-controls" onSubmit={start}>
+      <textarea
+        rows={2}
+        value={direction}
+        onChange={(e) => setDirection(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            start();
+          }
+        }}
+        placeholder="Воля богов (необязательно): поворот событий, которому герои подчинятся. Например: «В ворота монастыря стучат»"
+        aria-label="Воля богов"
+        disabled={busy}
+      />
+      <div className="turn-actions">
+        {busy ? (
+          // Distinct keys: reusing one <button> would turn the stop click into a submit.
+          <button key="stop" type="button" onClick={props.onStop} title="Остановить сцену; сказанное сохранится">
+            Остановить
+          </button>
+        ) : (
+          <button key="run" type="submit">{props.started ? "Продолжить" : "Пусть говорят"}</button>
+        )}
+        <label className="god-limit-inline" title="Сколько реплик напишут герои за эту сцену">
+          <input
+            type="number"
+            min={1}
+            max={200}
+            value={limit}
+            disabled={busy}
+            onChange={(e) => setLimit(Number(e.target.value))}
+            aria-label="Лимит реплик"
+          />
+          <span>реплик</span>
+        </label>
+        {busy && (
+          <small className="muted god-count">
+            {props.progress!.written} из {props.progress!.limit}
+          </small>
+        )}
+      </div>
+    </form>
   );
 }
 
@@ -207,6 +324,7 @@ export function GamePage() {
   const setCompanion = useSetCompanion(worldId);
   const updateCharacter = useUpdateCharacter(worldId);
   const editMessage = useEditMessage(worldId);
+  const auto = useAutoScene(worldId);
 
   const [action, setAction] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
@@ -215,10 +333,10 @@ export function GamePage() {
 
   const messages = campaign.data?.messages ?? [];
   const lastId = messages.at(-1)?.id;
-  const streamed = turn.progress?.text.length ?? 0;
+  const streamed = (turn.progress?.text.length ?? 0) + (auto.progress?.current?.text.length ?? 0);
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ behavior: "smooth", block: "end" });
-  }, [lastId, streamed, turn.busy]);
+  }, [lastId, streamed, turn.busy, auto.busy]);
 
   if (world.isError) {
     return (
@@ -234,9 +352,11 @@ export function GamePage() {
     return <AppShell><p className="muted">Раскрываем летопись…</p></AppShell>;
   }
 
-  const busy = turn.busy;
+  const god = world.data.godMode;
+  const busy = turn.busy || auto.busy;
   const { companions } = campaign.data;
   const encountered = [...campaign.data.encountered, ...(turn.progress?.newcomers ?? [])];
+  const persona = world.data.persona;
   const all = [...companions, ...encountered];
   const open = all.find((c) => c.id === openId) ?? null;
   const canRegenerate = messages.at(-1)?.role === "narrator" && messages.at(-2)?.role === "player";
@@ -274,10 +394,17 @@ export function GamePage() {
       <div className="game-head">
         <div>
           <h1>{world.data.title}</h1>
-          <p className="muted">
-            Ты — <strong className="persona-name">{world.data.persona.name}</strong>
-            {world.data.persona.summary && `, ${world.data.persona.summary.charAt(0).toLowerCase()}${world.data.persona.summary.slice(1)}`}
-          </p>
+          {god ? (
+            <p className="muted">
+              <span className="god-badge">Режим Бога</span> Ты наблюдаешь свыше;{" "}
+              <strong className="persona-name">{persona.name}</strong> говорит сам, как и все остальные.
+            </p>
+          ) : (
+            <p className="muted">
+              Ты — <strong className="persona-name">{persona.name}</strong>
+              {persona.summary && `, ${persona.summary.charAt(0).toLowerCase()}${persona.summary.slice(1)}`}
+            </p>
+          )}
         </div>
         <span className="spacer" />
         <div className="game-actions">
@@ -298,7 +425,9 @@ export function GamePage() {
       <div className="game">
         <Panel className="story">
           <div className="log" aria-live="polite">
-            {shown.length === 0 && !busy && <p className="muted">Летопись пуста. Сделай первый шаг.</p>}
+            {shown.length === 0 && !busy && (
+              <p className="muted">{god ? "Летопись пуста. Дай героям слово." : "Летопись пуста. Сделай первый шаг."}</p>
+            )}
             {shown.map((m) =>
               m.role === "narrator" ? (
                 <NarratorMessage key={m.id} message={m} />
@@ -312,14 +441,27 @@ export function GamePage() {
                   saving={editMessage.isPending}
                   onSave={saveLine(m.id)}
                 />
+              ) : m.role === "npc" ? (
+                <NpcLine key={m.id} message={m} />
               ) : (
-                <p key={m.id} className="msg system">{m.text}</p>
+                <p key={m.id} className={m.meta?.god ? "msg system god-will" : "msg system"}>{m.text}</p>
               ),
             )}
             {turn.progress && <LiveTurn progress={turn.progress} personaName={world.data.persona.name} />}
+            {auto.progress && <LiveLine progress={auto.progress} />}
             <div ref={endRef} />
           </div>
 
+          {god ? (
+            <GodControls
+              key={world.data.godReplyLimit}
+              defaultLimit={world.data.godReplyLimit}
+              started={messages.some((m) => m.role === "npc")}
+              progress={auto.progress}
+              onRun={auto.run}
+              onStop={auto.stop}
+            />
+          ) : (
           <form className="turn" onSubmit={onSubmit}>
             <textarea
               ref={inputRef}
@@ -353,22 +495,41 @@ export function GamePage() {
               </button>
             </div>
           </form>
+          )}
           {turn.error && (
             <p className="error" role="alert">Рассказчик молчит: {turn.error}</p>
+          )}
+          {auto.error && (
+            <p className="error" role="alert">Сцена прервалась: {auto.error}</p>
           )}
         </Panel>
 
         <aside className="cast">
+          {god && (
+            <section>
+              <h3>Главный герой</h3>
+              <div className="companion persona-card">
+                <span className="sigil" aria-hidden="true">{persona.name[0]}</span>
+                <div>
+                  <strong>{persona.name}</strong>
+                  <small>{persona.summary}</small>
+                  <em>
+                    управляется ИИ · <Link to={`/worlds/${worldId}/edit`}>править</Link>
+                  </em>
+                </div>
+              </div>
+            </section>
+          )}
           <CharacterList
             title="Спутники"
-            empty="Ты странствуешь один."
+            empty={god ? "Герой странствует один." : "Ты странствуешь один."}
             items={companions}
             openId={openId}
             onToggle={(id) => setOpenId(openId === id ? null : id)}
           />
           <CharacterList
             title="Встреченные"
-            empty="Мир ещё никого не послал тебе навстречу."
+            empty={god ? "Мир ещё никого не послал навстречу." : "Мир ещё никого не послал тебе навстречу."}
             items={encountered}
             openId={openId}
             onToggle={(id) => setOpenId(openId === id ? null : id)}

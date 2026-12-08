@@ -138,6 +138,89 @@ export function useTurn(worldId: string) {
   return { run, progress, error, busy: progress !== null };
 }
 
+/** Live state of a god-mode scene while the server streams it. */
+export type AutoProgress = {
+  status: string;
+  /** The line being written right now. */
+  current: { role: "npc" | "narrator"; name: string; text: string } | null;
+  /** Lines written (and saved) in this run, and how many were asked for. */
+  written: number;
+  limit: number;
+  newcomers: Character[];
+};
+
+/**
+ * God mode: runs a scene over SSE. Finished lines go straight into the campaign cache,
+ * so stopping keeps them on screen; the line being written is dropped.
+ */
+export function useAutoScene(worldId: string) {
+  const qc = useQueryClient();
+  const [progress, setProgress] = useState<AutoProgress | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const abort = useRef<AbortController | null>(null);
+
+  const run = useCallback(
+    async (limit: number, direction: string): Promise<boolean> => {
+      abort.current?.abort();
+      const ctrl = new AbortController();
+      abort.current = ctrl;
+      setError(null);
+      setProgress({ status: "Боги смотрят вниз…", current: null, written: 0, limit, newcomers: [] });
+      try {
+        const campaign = await server.streamAuto(
+          worldId,
+          { limit, direction },
+          (e) => {
+            if (e.kind === "line") {
+              qc.setQueryData<Campaign>(keys.campaign(worldId), (c) =>
+                c ? { ...c, messages: [...c.messages, e.message] } : c,
+              );
+            } else if (e.kind === "npc") {
+              qc.setQueryData<Campaign>(keys.campaign(worldId), (c) =>
+                c ? { ...c, encountered: [...c.encountered, e.character] } : c,
+              );
+            }
+            setProgress((p) => {
+              if (!p) return p;
+              switch (e.kind) {
+                case "status":
+                  return { ...p, status: e.text };
+                case "lineStart":
+                  return { ...p, status: "", current: { role: e.role, name: e.name, text: "" } };
+                case "delta":
+                  return p.current ? { ...p, current: { ...p.current, text: p.current.text + e.text } } : p;
+                case "line":
+                  // The will of the gods comes back as a saved line too, but is not one of the lines.
+                  return e.message.role === "system" ? p : { ...p, current: null, written: p.written + 1 };
+                default:
+                  return p;
+              }
+            });
+          },
+          ctrl.signal,
+        );
+        qc.setQueryData(keys.campaign(worldId), campaign);
+        return true;
+      } catch (e) {
+        if (!ctrl.signal.aborted) setError(e instanceof Error ? e.message : String(e));
+        // A "will of the gods" note may have been saved before the failure or the stop.
+        void qc.invalidateQueries({ queryKey: keys.campaign(worldId) });
+        return false;
+      } finally {
+        if (abort.current === ctrl) {
+          abort.current = null;
+          setProgress(null);
+        }
+      }
+    },
+    [qc, worldId],
+  );
+
+  const stop = useCallback(() => abort.current?.abort(), []);
+
+  return { run, stop, progress, error, busy: progress !== null };
+}
+
 export const useGenerateCharacter = () => useMutation({ mutationFn: server.generateCharacter });
 
 export const useSettings = () => useQuery({ queryKey: keys.settings, queryFn: server.getSettings });

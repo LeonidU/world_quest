@@ -19,9 +19,11 @@ from app.config import get_settings
 from app.db import SessionLocal
 from app.game import llm_settings
 from app.game.engine import TurnInput, generate_card, run_turn
+from app.game.god import AutoInput, npc_history_text, run_auto
 from app.llm.adapter import LLMError
 from app.models import Campaign, Message, UserSettings, World
 from app.schemas_game import (
+    AutoRequest,
     CampaignOut,
     Character,
     CompanionRequest,
@@ -62,6 +64,8 @@ def _apply_draft(w: World, draft: WorldDraft) -> None:
     d = draft.model_dump(mode="json", by_alias=True)
     for field in ("title", "tone", "description", "opening", "lorebook", "persona", "companions"):
         setattr(w, field, d[field])
+    w.god_mode = draft.god_mode
+    w.god_reply_limit = draft.god_reply_limit
 
 
 # ---------- Worlds ----------
@@ -295,6 +299,18 @@ async def _next_seq(db: AsyncSession, campaign_id: uuid.UUID) -> int:
     return (current or 0) + 1
 
 
+def _history(msgs: list[Message]) -> list[tuple[str, str]]:
+    """The recent chronicle as the LLM roles read it."""
+    limit = get_settings().history_messages
+    out = []
+    for m in msgs[-limit:]:
+        if m.role == "npc":
+            out.append(("npc", npc_history_text(str((m.meta or {}).get("speaker", "?")), m.text)))
+        else:
+            out.append((m.role, m.text))
+    return out
+
+
 def _sse(event: str, data: Any) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
 
@@ -332,6 +348,14 @@ async def _with_keepalive(
             await aclose()
 
 
+def _sse_response(source: AsyncIterator[str]) -> StreamingResponse:
+    return StreamingResponse(
+        _with_keepalive(source),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 def _stream(user_id: uuid.UUID, world_id: uuid.UUID, action: str | None) -> StreamingResponse:
     """Runs one turn and streams it. action=None rewrites the last narrator answer."""
 
@@ -367,9 +391,11 @@ def _stream(user_id: uuid.UUID, world_id: uuid.UUID, action: str | None) -> Stre
                     companions = state.get("companions", [])
                     encountered = state.get("encountered", [])
 
+                if world.god_mode:
+                    yield _sse("error", {"message": "В режиме Бога героем управляет ИИ"})
+                    return
                 turn = sum(1 for m in history_msgs if m.role == "player") + 1
-                limit = get_settings().history_messages
-                history = [(m.role, m.text) for m in history_msgs][-limit:]
+                history = _history(history_msgs)
                 inp = TurnInput(
                     world=_world_dict(world),
                     companions=companions,
@@ -430,11 +456,7 @@ def _stream(user_id: uuid.UUID, world_id: uuid.UUID, action: str | None) -> Stre
             log.exception("turn failed")
             yield _sse("error", {"message": "Сбой на сервере, подробности в логе бэкенда"})
 
-    return StreamingResponse(
-        _with_keepalive(events()),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    return _sse_response(events())
 
 
 @router.post(
@@ -455,6 +477,111 @@ async def play_turn(world_id: uuid.UUID, data: TurnRequest, user: CurrentUser) -
 async def regenerate(world_id: uuid.UUID, user: CurrentUser) -> StreamingResponse:
     """Rewrites the last narrator answer. Same events as /turn."""
     return _stream(user.id, world_id, None)
+
+
+@router.post(
+    "/worlds/{world_id}/campaign/auto",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/event-stream": {}}}},
+)
+async def auto_scene(
+    world_id: uuid.UUID, data: AutoRequest, user: CurrentUser
+) -> StreamingResponse:
+    """God mode: the characters talk among themselves for up to `limit` lines.
+
+    Server-sent events: status, npc (a newcomer), line_start {role, name, characterId},
+    delta (text of the line being written), line (a saved message: the will of the gods,
+    if one was sent, then every finished line), then done (campaign)
+    or error. Every line is saved as soon as it is written, so closing the connection
+    stops the scene and keeps what was said.
+    """
+    return _sse_response(_auto_events(user.id, world_id, data))
+
+
+async def _auto_events(
+    user_id: uuid.UUID, world_id: uuid.UUID, data: AutoRequest
+) -> AsyncIterator[str]:
+    try:
+        async with SessionLocal() as db:
+            world = await _own_world(db, user_id, world_id)
+            if not world.god_mode:
+                yield _sse("error", {"message": "Режим Бога в этом мире выключен"})
+                return
+            c = await _campaign(db, world)
+            us = await llm_settings.load(db, user_id)
+            direction = data.direction.strip()
+            will: Message | None = None
+            if direction:
+                will = Message(
+                    campaign_id=c.id,
+                    seq=await _next_seq(db, c.id),
+                    role="system",
+                    text=f"Воля богов: {direction}",
+                    meta={"god": True},
+                )
+                db.add(will)
+            await db.commit()
+            if will is not None:
+                await db.refresh(will)
+                note = MessageOut.model_validate(will).model_dump(mode="json", by_alias=True)
+                yield _sse("line", note)
+            msgs = await _messages(db, c.id)
+            state = c.state
+            inp = AutoInput(
+                world=_world_dict(world),
+                companions=state.get("companions", []),
+                encountered=state.get("encountered", []),
+                history=_history(msgs),
+                limit=data.limit or world.god_reply_limit,
+                rounds=int(state.get("godRounds", 0)),
+                last_spawn_round=int(state.get("lastSpawnTurn", 0)),
+            )
+
+            def llms(role: Any) -> Any:
+                return llm_settings.llm_for(us, role)
+
+            seq = await _next_seq(db, c.id)
+            async for ev in run_auto(inp, llms, random.Random()):  # noqa: S311
+                if ev.kind == "npc":
+                    st = dict(c.state)
+                    st["encountered"] = [*st.get("encountered", []), ev.data]
+                    c.state = st
+                    flag_modified(c, "state")
+                    await db.commit()
+                    yield _sse("npc", ev.data)
+                elif ev.kind == "round":
+                    c.state = {
+                        **c.state,
+                        "godRounds": ev.data["rounds"],
+                        "lastSpawnTurn": ev.data["lastSpawnRound"],
+                    }
+                    flag_modified(c, "state")
+                    await db.commit()
+                elif ev.kind == "line":
+                    m = Message(
+                        campaign_id=c.id,
+                        seq=seq,
+                        role=ev.data["role"],
+                        text=ev.data["text"],
+                        meta=ev.data["meta"],
+                    )
+                    seq += 1
+                    db.add(m)
+                    await db.commit()
+                    await db.refresh(m)
+                    out = MessageOut.model_validate(m).model_dump(mode="json", by_alias=True)
+                    yield _sse("line", out)
+                else:
+                    yield _sse(ev.kind, ev.data)
+            out_c = await _campaign_out(db, c)
+            yield _sse("done", out_c.model_dump(mode="json", by_alias=True))
+    except HTTPException as exc:
+        yield _sse("error", {"message": str(exc.detail)})
+    except LLMError as exc:
+        yield _sse("error", {"message": f"LLM: {exc}"})
+    except Exception:
+        log.exception("god-mode scene failed")
+        yield _sse("error", {"message": "Сбой на сервере, подробности в логе бэкенда"})
 
 
 # ---------- Characters ----------
