@@ -638,6 +638,57 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "worlds"
+        ],
+        "summary": "Delete Character",
+        "description": "Removes a companion or a character met on the way from this playthrough.\n\nThe card is gone from the next turn on; lines the character already said stay in the\nchronicle. The world's own list of initial companions is not touched, so a restart\nbrings an initial companion back (to remove one for good, edit the world).",
+        "operationId": "delete_character",
+        "parameters": [
+          {
+            "name": "world_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "World Id"
+            }
+          },
+          {
+            "name": "character_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Character Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/worlds/{world_id}/campaign/messages/{message_id}": {
@@ -680,6 +731,58 @@
             }
           }
         },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "worlds"
+        ],
+        "summary": "Delete Message",
+        "description": "Deletes a player's line and everything written after it, the chronicle rolls back.\n\nWhat those messages brought into the playthrough goes with them: characters whose\ncards were made there, party joins and departures, the encounter counters.\nCard edits made by hand are kept, since they are not part of the chronicle.",
+        "operationId": "delete_message",
+        "parameters": [
+          {
+            "name": "world_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "World Id"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Message Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",

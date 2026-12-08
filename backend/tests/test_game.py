@@ -399,3 +399,119 @@ def test_card_rule_in_director_prompts() -> None:
     assert "позвали" in msgs[0].content
     system, _ = prompts.god_director_messages(world, [], [], [], [], False, 4)
     assert "new_npcs" in system and "укажи в lines" in system
+
+
+async def test_delete_player_line_rolls_back(client: AsyncClient, fake_llm: dict[str, Any]) -> None:
+    """Deleting a line removes it and everything after it, and what those turns brought:
+    the cards made there, party moves, the encounter counter."""
+    await register(client)
+    wid = (await client.get("/api/worlds")).json()[0]["id"]
+    await client.post(f"/api/worlds/{wid}/campaign/turn", json={"action": "Жду у ворот"})
+    fake_llm["spawn"] = True
+    events = sse(
+        (await client.post(f"/api/worlds/{wid}/campaign/turn", json={"action": "Стучу"})).text
+    )
+    camp0 = events[-1][1]
+    hugo = camp0["encountered"][0]
+    r = await client.post(
+        f"/api/worlds/{wid}/campaign/companions", json={"characterId": hugo["id"], "join": True}
+    )
+    initial = [c["id"] for c in camp0["companions"]]
+    amb = next(c for c in r.json()["companions"] if c["id"] != hugo["id"])
+    await client.post(
+        f"/api/worlds/{wid}/campaign/companions", json={"characterId": amb["id"], "join": False}
+    )
+    fake_llm["spawn"] = False
+    await client.post(f"/api/worlds/{wid}/campaign/turn", json={"action": "Иду дальше"})
+    camp = (await client.get(f"/api/worlds/{wid}/campaign")).json()
+    roles = [m["role"] for m in camp["messages"]]
+    assert roles == [
+        "narrator",
+        "player",
+        "narrator",
+        "player",
+        "narrator",
+        "system",
+        "system",
+        "player",
+        "narrator",
+    ]
+    second = camp["messages"][3]
+
+    # Only the player's own lines can be deleted.
+    r = await client.delete(f"/api/worlds/{wid}/campaign/messages/{camp['messages'][2]['id']}")
+    assert r.status_code == 409
+    r = await client.delete(f"/api/worlds/{wid}/campaign/messages/{camp['messages'][5]['id']}")
+    assert r.status_code == 409
+
+    # The last line: only it and its answer go, the party moves stay.
+    r = await client.delete(f"/api/worlds/{wid}/campaign/messages/{camp['messages'][7]['id']}")
+    assert r.status_code == 200, r.text
+    assert [m["id"] for m in r.json()["messages"]] == [m["id"] for m in camp["messages"][:7]]
+    party = [x for x in initial if x != amb["id"]] + [hugo["id"]]
+    assert [c["id"] for c in r.json()["companions"]] == party
+
+    # The line that brought Hugo: he and both party moves are undone.
+    r = await client.delete(f"/api/worlds/{wid}/campaign/messages/{second['id']}")
+    assert r.status_code == 200, r.text
+    after = r.json()
+    assert [m["id"] for m in after["messages"]] == [m["id"] for m in camp["messages"][:3]]
+    assert after["encountered"] == []
+    assert sorted(c["id"] for c in after["companions"]) == sorted(initial)
+    async with SessionLocal() as db:
+        from app.models import Campaign
+
+        c = await db.scalar(select(Campaign))
+        assert c is not None
+        assert c.state["lastSpawnTurn"] == 0
+        assert c.state["born"] == {}
+
+    # The game goes on from there.
+    events = sse(
+        (await client.post(f"/api/worlds/{wid}/campaign/turn", json={"action": "Снова"})).text
+    )
+    assert events[-1][0] == "done"
+    assert [m["role"] for m in events[-1][1]["messages"]][-2:] == ["player", "narrator"]
+    r = await client.delete(
+        f"/api/worlds/{wid}/campaign/messages/00000000-0000-0000-0000-000000000000"
+    )
+    assert r.status_code == 404
+
+
+async def test_delete_character(client: AsyncClient, fake_llm: dict[str, Any]) -> None:
+    await register(client)
+    world = (await client.get("/api/worlds")).json()[0]
+    wid = world["id"]
+    fake_llm["spawn"] = True
+    events = sse(
+        (await client.post(f"/api/worlds/{wid}/campaign/turn", json={"action": "Жду"})).text
+    )
+    camp = events[-1][1]
+    hugo, first = camp["encountered"][0], camp["companions"][0]
+    msgs_before = camp["messages"]
+
+    r = await client.delete(f"/api/worlds/{wid}/campaign/characters/{hugo['id']}")
+    assert r.status_code == 200, r.text
+    assert r.json()["encountered"] == []
+    # What was said stays in the chronicle.
+    assert [m["id"] for m in r.json()["messages"]] == [m["id"] for m in msgs_before]
+
+    # An initial companion leaves this playthrough; the world keeps the card.
+    r = await client.delete(f"/api/worlds/{wid}/campaign/characters/{first['id']}")
+    assert all(c["id"] != first["id"] for c in r.json()["companions"])
+    w = (await client.get(f"/api/worlds/{wid}")).json()
+    assert any(c["id"] == first["id"] for c in w["companions"])
+    # ...and is not brought back by an edit of the world.
+    draft = {k: v for k, v in w.items() if k not in ("id", "createdAt")}
+    r = await client.put(f"/api/worlds/{wid}", json=draft)
+    assert r.status_code == 200
+    camp = (await client.get(f"/api/worlds/{wid}/campaign")).json()
+    assert all(c["id"] != first["id"] for c in camp["companions"])
+
+    fake_llm["spawn"] = False
+    events = sse(
+        (await client.post(f"/api/worlds/{wid}/campaign/turn", json={"action": "Дальше"})).text
+    )
+    assert events[-1][0] == "done"
+    r = await client.delete(f"/api/worlds/{wid}/campaign/characters/{hugo['id']}")
+    assert r.status_code == 404

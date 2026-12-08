@@ -750,3 +750,53 @@ input[type="range"] { padding: 0; box-shadow: none; border: 0; background: none;
 .god-mode .check strong { font-family: var(--font-heading); font-weight: 400; letter-spacing: 0.06em; color: var(--c-gold-bright); }
 .god-mode .god-limit { display: flex; flex-direction: column; gap: 4px; margin: 12px 0 0 26px; max-width: 260px; }
 .god-mode .god-limit input { width: 7em; }
+
+/* ---------- Deleting: lines (with all that follows) and characters ---------- */
+.msg.player .line-delete,
+.god-will-row .line-delete {
+  padding: 0 6px;
+  font-size: 0.85rem;
+  color: var(--c-vellum-dim);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.msg.player .line-delete:hover:not(:disabled),
+.god-will-row .line-delete:hover:not(:disabled) { color: var(--c-error); }
+.msg.player:hover .line-delete, .god-will-row:hover .line-delete, .line-delete:focus-visible { opacity: 1; }
+@media (hover: none) { .msg.player .line-delete, .god-will-row .line-delete { opacity: 0.7; } }
+.god-will-row {
+  max-width: var(--measure);
+  margin: 0 auto 1.2em;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+}
+.god-will-row .msg.system { margin: 0; }
+
+/* What a rollback would erase: faded and struck through, like scraped vellum. */
+.doomed {
+  opacity: 0.38;
+  filter: grayscale(0.6);
+  transition: opacity 0.2s;
+}
+
+.rollback-confirm {
+  max-width: var(--measure);
+  margin: -0.4em auto 1.4em;
+  padding: 12px 16px;
+  border: 1px solid var(--c-crimson-bright);
+  border-left-width: 3px;
+  background: linear-gradient(180deg, rgba(124, 31, 28, 0.22), rgba(0, 0, 0, 0.25));
+  box-shadow: 0 0 18px rgba(124, 31, 28, 0.25);
+}
+.rollback-confirm p { margin: 0 0 10px; font-size: 1rem; }
+.rollback-confirm strong { color: var(--c-vellum); font-weight: 600; }
+.rollback-confirm .row { display: flex; flex-wrap: wrap; gap: 8px; }
+.rollback-confirm .error { margin: 8px 0 0; }
+.character-card .rollback-confirm { margin: 12px 0 0; }
+
+/* Destructive actions: the crimson button, edged in red rather than gold. */
+button.danger { border-color: var(--c-error); }
+button.ghost.danger-ghost { color: var(--c-vellum-dim); }
+button.ghost.danger-ghost:hover:not(:disabled) { color: var(--c-error); border-color: rgba(224, 121, 107, 0.5); }

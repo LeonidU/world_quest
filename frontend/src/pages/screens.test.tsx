@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -137,6 +137,17 @@ async function fakeServer(input: RequestInfo | URL, init?: RequestInit): Promise
     const m = campaign.messages.find((x) => path.endsWith(`/${String(x.id)}`))!;
     m.text = JSON.parse(body!).text;
     m.meta = { edited: true };
+    return json(db.campaign);
+  }
+  if (key.startsWith("DELETE /api/worlds/w1/campaign/messages/")) {
+    const at = campaign.messages.findIndex((x) => path.endsWith(`/${String(x.id)}`));
+    campaign.messages = campaign.messages.slice(0, at);
+    return json(db.campaign);
+  }
+  if (key.startsWith("DELETE /api/worlds/w1/campaign/characters/")) {
+    const gone = (x: Json) => path.endsWith(`/${String(x.id)}`);
+    campaign.companions = campaign.companions.filter((x) => !gone(x));
+    campaign.encountered = campaign.encountered.filter((x) => !gone(x));
     return json(db.campaign);
   }
   if (key === "POST /api/worlds/w1/campaign/companions") {
@@ -356,6 +367,50 @@ describe("game", () => {
     await user.click(screen.getByRole("button", { name: "Сохранить и переписать ответ" }));
     expect(await screen.findByText("Ответ на «Стучу трижды».")).toBeInTheDocument();
     expect(screen.queryByText("Никто не открывает.")).not.toBeInTheDocument();
+  });
+
+  it("deletes a line with everything after it, after asking", async () => {
+    db.campaign.messages = [
+      { id: "m1", role: "narrator", text: WORLD.opening, createdAt: "", meta: null },
+      { id: "p1", role: "player", text: "Жду", createdAt: "", meta: null },
+      { id: "n1", role: "narrator", text: "Тишина.", createdAt: "", meta: null },
+      { id: "p2", role: "player", text: "Стучу", createdAt: "", meta: null },
+      { id: "n2", role: "narrator", text: "Никто не открывает.", createdAt: "", meta: null },
+    ];
+    renderApp("/worlds/w1/play");
+    const user = userEvent.setup();
+    const deletes = await screen.findAllByRole("button", { name: "Удалить реплику" });
+    expect(deletes).toHaveLength(2);
+
+    // Asking marks what would go; cancelling keeps everything.
+    await user.click(deletes[0]);
+    const ask = screen.getByRole("alertdialog");
+    expect(ask).toHaveTextContent("Стереть эту запись и 3 следующие?");
+    expect(document.querySelectorAll(".doomed")).toHaveLength(4);
+    await user.click(within(ask).getByRole("button", { name: "Отмена" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(document.querySelectorAll(".doomed")).toHaveLength(0);
+
+    await user.click(screen.getAllByRole("button", { name: "Удалить реплику" })[0]);
+    await user.click(screen.getByRole("button", { name: "Стереть" }));
+    await waitFor(() => expect(screen.queryByText("Стучу")).not.toBeInTheDocument());
+    expect(screen.queryByText("Жду")).not.toBeInTheDocument();
+    expect(screen.queryByText("Тишина.")).not.toBeInTheDocument();
+    expect(screen.getByText(WORLD.opening)).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("deletes a character from the playthrough after asking", async () => {
+    renderApp("/worlds/w1/play");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Ильза/ }));
+    const card = document.querySelector(".character-card") as HTMLElement;
+    await user.click(within(card).getByRole("button", { name: "Удалить" }));
+    const ask = within(card).getByRole("alertdialog");
+    expect(ask).toHaveTextContent("вернётся, если начать заново");
+    await user.click(within(ask).getByRole("button", { name: "Вычеркнуть" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Ильза/ })).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: /Брат Амвросий/ })).toBeInTheDocument();
   });
 
   it("opens a character card and lets the companion leave", async () => {

@@ -226,7 +226,10 @@ async def set_companion(
         c.state = state
         name = moved["name"]
         text = f"{name} теперь идёт с тобой." if data.join else f"{name} покидает отряд."
-        db.add(Message(campaign_id=c.id, seq=await _next_seq(db, c.id), role="system", text=text))
+        # Recorded so that deleting this part of the chronicle can undo the move.
+        meta = {"party": {"id": data.character_id, "join": data.join}}
+        seq = await _next_seq(db, c.id)
+        db.add(Message(campaign_id=c.id, seq=seq, role="system", text=text, meta=meta))
     await db.commit()
     return await _campaign_out(db, c)
 
@@ -266,6 +269,33 @@ async def update_character(
     return await _campaign_out(db, c)
 
 
+@router.delete("/worlds/{world_id}/campaign/characters/{character_id}", response_model=CampaignOut)
+async def delete_character(
+    world_id: uuid.UUID, character_id: str, user: CurrentUser, db: DbSession
+) -> CampaignOut:
+    """Removes a companion or a character met on the way from this playthrough.
+
+    The card is gone from the next turn on; lines the character already said stay in the
+    chronicle. The world's own list of initial companions is not touched, so a restart
+    brings an initial companion back (to remove one for good, edit the world).
+    """
+    c = await _campaign(db, await _own_world(db, user.id, world_id))
+    state = dict(c.state)
+    found = False
+    for key in ("companions", "encountered"):
+        xs = state.get(key, [])
+        kept = [x for x in xs if x["id"] != character_id]
+        found = found or len(kept) != len(xs)
+        state[key] = kept
+    if not found:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Character not found")
+    state["born"] = {k: v for k, v in state.get("born", {}).items() if k != character_id}
+    c.state = state
+    flag_modified(c, "state")
+    await db.commit()
+    return await _campaign_out(db, c)
+
+
 @router.put("/worlds/{world_id}/campaign/messages/{message_id}", response_model=CampaignOut)
 async def edit_message(
     world_id: uuid.UUID, message_id: uuid.UUID, data: MessageEdit, user: CurrentUser, db: DbSession
@@ -290,6 +320,93 @@ async def edit_message(
         m.meta = {**(m.meta or {}), "edited": True}
     await db.commit()
     return await _campaign_out(db, c)
+
+
+def _deletable(m: Message) -> bool:
+    """The player's own lines: what the persona said, and the will of the gods."""
+    return m.role == "player" or (m.role == "system" and bool((m.meta or {}).get("god")))
+
+
+@router.delete("/worlds/{world_id}/campaign/messages/{message_id}", response_model=CampaignOut)
+async def delete_message(
+    world_id: uuid.UUID, message_id: uuid.UUID, user: CurrentUser, db: DbSession
+) -> CampaignOut:
+    """Deletes a player's line and everything written after it, the chronicle rolls back.
+
+    What those messages brought into the playthrough goes with them: characters whose
+    cards were made there, party joins and departures, the encounter counters.
+    Card edits made by hand are kept, since they are not part of the chronicle.
+    """
+    w = await _own_world(db, user.id, world_id)
+    c = await _campaign(db, w)
+    m = await db.get(Message, message_id)
+    if m is None or m.campaign_id != c.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Message not found")
+    if not _deletable(m):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Удалить можно только свои реплики")
+    msgs = await _messages(db, c.id)
+    gone = [x for x in msgs if x.seq >= m.seq]
+    kept = [x for x in msgs if x.seq < m.seq]
+    c.state = rollback_state(c.state, gone, kept, m.seq, god=w.god_mode)
+    flag_modified(c, "state")
+    await db.execute(delete(Message).where(Message.campaign_id == c.id, Message.seq >= m.seq))
+    await db.commit()
+    return await _campaign_out(db, c)
+
+
+def rollback_state(
+    state: dict[str, Any], gone: list[Message], kept: list[Message], from_seq: int, *, god: bool
+) -> dict[str, Any]:
+    """The campaign state as it was before the message at from_seq was written."""
+    state = dict(state)
+    born: dict[str, int] = dict(state.get("born", {}))
+    dropped = {cid for cid, seq in born.items() if seq >= from_seq}
+    for x in gone:  # cards made before "born" was recorded
+        meta = x.meta or {}
+        dropped.update(meta.get("newcomerIds") or [])
+        if meta.get("newcomerId"):
+            dropped.add(meta["newcomerId"])
+        if meta.get("newcomer") and meta.get("characterId"):
+            dropped.add(meta["characterId"])
+
+    party: list[dict[str, Any]] = list(state.get("companions", []))
+    met: list[dict[str, Any]] = list(state.get("encountered", []))
+
+    def keep(x: dict[str, Any]) -> bool:
+        return not (x["id"] in dropped and x.get("origin") == "generated")
+
+    party, met = [x for x in party if keep(x)], [x for x in met if keep(x)]
+
+    # Undo party moves, the latest first.
+    for x in sorted(gone, key=lambda x: x.seq, reverse=True):
+        move = (x.meta or {}).get("party")
+        if not isinstance(move, dict):
+            continue
+        src, dst = (party, met) if move.get("join") else (met, party)
+        card = next((y for y in src if y["id"] == move.get("id")), None)
+        if card is not None:
+            src.remove(card)
+            dst.append(card)
+
+    state["companions"], state["encountered"] = party, met
+    state["born"] = {k: v for k, v in born.items() if v < from_seq}
+
+    # Encounter counters: random strangers keep their pace after the rollback.
+    if god:
+        rounds = [int(x.meta["round"]) for x in kept if x.meta and "round" in x.meta]
+        if any(x.meta and "round" in x.meta for x in gone):
+            r = max(rounds, default=0)
+            state["godRounds"] = r
+            state["lastSpawnTurn"] = min(int(state.get("lastSpawnTurn", 0)), r)
+    else:
+        prev = [
+            int(x.meta["prevLastSpawnTurn"])
+            for x in sorted(gone, key=lambda x: x.seq)
+            if x.role == "narrator" and x.meta and "prevLastSpawnTurn" in x.meta
+        ]
+        if prev:
+            state["lastSpawnTurn"] = prev[0]
+    return state
 
 
 async def _next_seq(db: AsyncSession, campaign_id: uuid.UUID) -> int:
@@ -430,9 +547,15 @@ def _stream(user_id: uuid.UUID, world_id: uuid.UUID, action: str | None) -> Stre
                     db.add(Message(campaign_id=c.id, seq=seq, role="player", text=turn_action))
                     seq += 1
                 newcomers = result["newcomers"]
+                born = {
+                    k: v
+                    for k, v in state.get("born", {}).items()
+                    if replaced is None or v < replaced.seq
+                }
                 if newcomers:
                     encountered = [*encountered, *newcomers]
                     last_spawn = turn
+                    born |= {x["id"]: seq for x in newcomers}
                 db.add(
                     Message(
                         campaign_id=c.id,
@@ -447,6 +570,7 @@ def _stream(user_id: uuid.UUID, world_id: uuid.UUID, action: str | None) -> Stre
                     "companions": companions,
                     "encountered": encountered,
                     "lastSpawnTurn": last_spawn,
+                    "born": born,
                 }
                 flag_modified(c, "state")
                 await db.commit()
@@ -549,6 +673,8 @@ async def _auto_events(
                 if ev.kind == "npc":
                     st = dict(c.state)
                     st["encountered"] = [*st.get("encountered", []), ev.data]
+                    # The line that follows gets this seq; deleting from there drops the card.
+                    st["born"] = {**st.get("born", {}), ev.data["id"]: seq}
                     c.state = st
                     flag_modified(c, "state")
                     await db.commit()

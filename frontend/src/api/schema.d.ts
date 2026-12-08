@@ -241,7 +241,15 @@ export interface paths {
          */
         put: operations["update_character"];
         post?: never;
-        delete?: never;
+        /**
+         * Delete Character
+         * @description Removes a companion or a character met on the way from this playthrough.
+         *
+         *     The card is gone from the next turn on; lines the character already said stay in the
+         *     chronicle. The world's own list of initial companions is not touched, so a restart
+         *     brings an initial companion back (to remove one for good, edit the world).
+         */
+        delete: operations["delete_character"];
         options?: never;
         head?: never;
         patch?: never;
@@ -265,7 +273,15 @@ export interface paths {
          */
         put: operations["edit_message"];
         post?: never;
-        delete?: never;
+        /**
+         * Delete Message
+         * @description Deletes a player's line and everything written after it, the chronicle rolls back.
+         *
+         *     What those messages brought into the playthrough goes with them: characters whose
+         *     cards were made there, party joins and departures, the encounter counters.
+         *     Card edits made by hand are kept, since they are not part of the chronicle.
+         */
+        delete: operations["delete_message"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1242,6 +1258,38 @@ export interface operations {
             };
         };
     };
+    delete_character: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                world_id: string;
+                character_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampaignOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     edit_message: {
         parameters: {
             query?: never;
@@ -1257,6 +1305,38 @@ export interface operations {
                 "application/json": components["schemas"]["MessageEdit"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampaignOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_message: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                world_id: string;
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

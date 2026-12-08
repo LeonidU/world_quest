@@ -162,3 +162,39 @@ async def test_called_character_speaks_with_a_card(
     assert [c["name"] for c in camp["encountered"]] == ["Звонарь Хуго"]
     speakers = [(m["meta"] or {}).get("speaker") for m in camp["messages"]]
     assert speakers == ["Брат Амвросий", "Звонарь Хуго"] * 2
+
+
+async def test_delete_will_of_gods_rolls_back(client: AsyncClient, god_llm: dict[str, Any]) -> None:
+    wid = await _world(client)
+    sse((await client.post(f"/api/worlds/{wid}/campaign/auto", json={"limit": 2})).text)
+    god_llm["spawn"] = True
+    events = sse(
+        (
+            await client.post(
+                f"/api/worlds/{wid}/campaign/auto", json={"limit": 4, "direction": "Гроза"}
+            )
+        ).text
+    )
+    camp = events[-1][1]
+    assert [c["name"] for c in camp["encountered"]] == ["Звонарь Хуго"]
+    will = next(m for m in camp["messages"] if m["role"] == "system")
+    # A character's line is not the player's.
+    line = camp["messages"][0]
+    r = await client.delete(f"/api/worlds/{wid}/campaign/messages/{line['id']}")
+    assert r.status_code == 409
+
+    r = await client.delete(f"/api/worlds/{wid}/campaign/messages/{will['id']}")
+    assert r.status_code == 200, r.text
+    after = r.json()
+    assert [m["id"] for m in after["messages"]] == [m["id"] for m in camp["messages"][:2]]
+    assert after["encountered"] == []
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.models import Campaign
+
+    async with SessionLocal() as db:
+        c = await db.scalar(select(Campaign))
+        assert c is not None
+        assert c.state["godRounds"] == 1
+        assert c.state["lastSpawnTurn"] <= 1
