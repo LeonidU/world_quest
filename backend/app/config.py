@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     encounter_chance: float = 0.3  # chance per player turn once the cooldown has passed
     encounter_cooldown_turns: int = 3  # turns between two random encounters
     max_npc_speakers: int = 2  # NPC voices generated per turn
+    # God mode: the director plans a short exchange of lines at a time.
+    god_lines_per_round: int = 4
     history_messages: int = 30  # recent messages the LLM roles see
     llm_timeout_seconds: float = 120.0
     # Local models load and read long prompts slowly; this is the wait for a single answer.

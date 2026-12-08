@@ -42,6 +42,9 @@ class WorldDraft(CamelModel):
     lorebook: list[LoreEntry] = Field(default_factory=list, max_length=500)
     persona: Persona
     companions: list[Character] = Field(default_factory=list, max_length=50)
+    # God mode: the persona is played by the LLM too and the characters talk on their own.
+    god_mode: bool = False
+    god_reply_limit: int = Field(default=12, ge=1, le=200)
 
 
 class WorldOut(WorldDraft):
@@ -55,7 +58,7 @@ class MessageOut(CamelModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
-    role: Literal["narrator", "player", "system"]
+    role: Literal["narrator", "player", "system", "npc"]
     text: str
     created_at: datetime
     meta: dict[str, Any] | None = None
@@ -70,6 +73,15 @@ class CampaignOut(CamelModel):
 
 class TurnRequest(CamelModel):
     action: str = Field(min_length=1, max_length=4000)
+
+
+class AutoRequest(CamelModel):
+    """Starts or continues a god-mode scene."""
+
+    # Lines to write in this run; empty means the world's god_reply_limit.
+    limit: int | None = Field(default=None, ge=1, le=200)
+    # Optional "will of the gods": a turn of events the characters must react to.
+    direction: str = Field(default="", max_length=4000)
 
 
 class MessageEdit(CamelModel):
