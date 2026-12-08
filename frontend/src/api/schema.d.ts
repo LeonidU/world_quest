@@ -325,7 +325,8 @@ export interface paths {
          * @description God mode: the characters talk among themselves for up to `limit` lines.
          *
          *     Server-sent events: status, npc (a newcomer), line_start {role, name, characterId},
-         *     delta (text of the line being written), line (the saved message), then done (campaign)
+         *     delta (text of the line being written), line (a saved message: the will of the gods,
+         *     if one was sent, then every finished line), then done (campaign)
          *     or error. Every line is saved as soon as it is written, so closing the connection
          *     stops the scene and keeps what was said.
          */

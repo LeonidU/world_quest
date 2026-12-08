@@ -800,7 +800,7 @@
           "worlds"
         ],
         "summary": "Auto Scene",
-        "description": "God mode: the characters talk among themselves for up to `limit` lines.\n\nServer-sent events: status, npc (a newcomer), line_start {role, name, characterId},\ndelta (text of the line being written), line (the saved message), then done (campaign)\nor error. Every line is saved as soon as it is written, so closing the connection\nstops the scene and keeps what was said.",
+        "description": "God mode: the characters talk among themselves for up to `limit` lines.\n\nServer-sent events: status, npc (a newcomer), line_start {role, name, characterId},\ndelta (text of the line being written), line (a saved message: the will of the gods,\nif one was sent, then every finished line), then done (campaign)\nor error. Every line is saved as soon as it is written, so closing the connection\nstops the scene and keeps what was said.",
         "operationId": "auto_scene",
         "parameters": [
           {
