@@ -54,6 +54,8 @@ export type Backstage = {
     scene?: string;
     present?: string[];
     speakers?: { name?: string; intent?: string }[];
+    /** The order of the answer: NARRATOR or a character, and what each line is for. */
+    lines?: { speaker?: string; intent?: string }[];
     new_npc?: { concept?: string; role?: string } | null;
     hook?: string;
     error?: string;
@@ -65,7 +67,8 @@ export type Backstage = {
   newcomerIds?: string[];
   /** On a player's line: it was corrected after it was sent. */
   edited?: boolean;
-  /** God mode: who said an npc line, and what the director wanted from it. */
+  /** A character's own line (a player's turn or god mode): who said it, and what the
+   * director wanted from this line. */
   speaker?: string;
   characterId?: string;
   intent?: string;
@@ -76,7 +79,7 @@ export type Backstage = {
 
 export type Message = {
   id: string;
-  /** npc: a character's own line, written in god mode. */
+  /** npc: a character's own line, spoken by that character's own model call. */
   role: "narrator" | "player" | "system" | "npc";
   text: string;
   createdAt: string;

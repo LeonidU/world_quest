@@ -813,7 +813,7 @@
           "worlds"
         ],
         "summary": "Play Turn",
-        "description": "Server-sent events: status, npc, delta (narration chunks), then done (campaign) or error.",
+        "description": "Server-sent events: status, npc (a new card), then for every line of the answer\nline_start {role, name, characterId}, delta (its text as written) and line\n{role, text, meta}; then done (the saved campaign) or error. Nothing is saved\nuntil the whole answer is written.",
         "operationId": "play_turn",
         "parameters": [
           {
@@ -863,7 +863,7 @@
           "worlds"
         ],
         "summary": "Regenerate",
-        "description": "Rewrites the last narrator answer. Same events as /turn.",
+        "description": "Rewrites the whole answer to the player's last line. Same events as /turn.",
         "operationId": "regenerate",
         "parameters": [
           {

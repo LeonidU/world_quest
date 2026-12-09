@@ -198,15 +198,64 @@ async def scan_newcomers(
     return [c for _, c in made], errors
 
 
+NARRATOR_NAMES = {"NARRATOR", "РАССКАЗЧИК"}
+
+
+def planned_lines(plan: Char, limit: int) -> list[tuple[str, str]]:
+    """The director's lines as (speaker, intent), in order. Older plans listed only
+    "speakers": then the narrator opens the answer and the speakers follow."""
+    raw = plan.get("lines")
+    out: list[tuple[str, str]] = []
+    if isinstance(raw, list):
+        for ln in raw:
+            if isinstance(ln, dict):
+                name = str(ln.get("speaker") or ln.get("name") or "").strip()
+                out.append((name or "NARRATOR", str(ln.get("intent") or "")))
+    elif isinstance(plan.get("speakers"), list):
+        out.append(("NARRATOR", str(plan.get("scene") or "")))
+        for sp in plan["speakers"]:
+            if isinstance(sp, dict) and str(sp.get("name") or "").strip():
+                out.append((str(sp["name"]).strip(), str(sp.get("intent") or "")))
+    return out[:limit]
+
+
+def is_narrator(name: str) -> bool:
+    return name.strip().upper() in NARRATOR_NAMES
+
+
+def clean_voice(text: str, name: str) -> str:
+    """A character's line without the name or quotes that models like to add around it."""
+    text = strip_speaker(text, name)
+    if len(text) > 1 and text[0] in '"«“' and text[-1] in '"»”' and text.count(text[0]) <= 2:
+        text = text[1:-1].strip()
+    return text
+
+
+def clean_narration(text: str) -> str:
+    """Narration is plain prose: no "Рассказчик:" in front, no roleplay asterisks."""
+    text = re.sub(r"^\s*\**\s*(?:Рассказчик|Narrator)\s*:\s*\**", "", text, flags=re.IGNORECASE)
+    return re.sub(r"\*+", "", text).strip()
+
+
+def _same(a: Char | None, b: Char | None) -> bool:
+    return (a and a["id"]) == (b and b["id"])
+
+
 async def run_turn(
     inp: TurnInput, llms: LLMFactory, rng: random.Random | None = None
 ) -> AsyncIterator[Event]:
+    """One answer to the player's action, staged by the director as separate lines.
+
+    Yields status, npc (a new card), line_start {role, name, characterId}, delta, line
+    {role, text, meta} for each finished line (not saved yet), then result
+    {lines, meta, newcomers}. The caller saves the turn only once it has fully succeeded.
+    """
     s = get_settings()
     rng = rng or random.Random()  # noqa: S311 (story dice, not crypto)
     lore = matching_lore(inp.world, inp.history, inp.action)
     encounter = roll_encounter(inp.turn, inp.last_spawn_turn, rng)
 
-    # 1. Director plans the scene.
+    # 1. Director stages the answer: who speaks, in which order, and narration between.
     yield Event("status", {"text": "Режиссёр обдумывает сцену…"})
     system, msgs = prompts.director_messages(
         inp.world,
@@ -216,7 +265,7 @@ async def run_turn(
         inp.history,
         inp.action,
         encounter,
-        s.max_npc_speakers,
+        s.turn_lines,
     )
     plan: Char
     try:
@@ -231,15 +280,12 @@ async def run_turn(
     # 2. Card generator: everyone who enters the scene gets a card, declared or not.
     cast = inp.companions + inp.encountered
     persona = prompts.persona_character(inp.world)
-    planned = [
-        (str(sp.get("name", "")), str(sp.get("intent", "")))
-        for sp in plan.get("speakers") or []
-        if isinstance(sp, dict)
-    ]
+    planned = planned_lines(plan, s.turn_lines)
+    speakers = [(n, i) for n, i in planned if not is_narrator(n)]
     newcomers: list[Char] = []
     made: list[tuple[Char, Char]] = []
     card_errors: list[str] = []
-    requests = newcomer_requests(plan, planned[: s.max_npc_speakers], [*cast, persona])
+    requests = newcomer_requests(plan, speakers, [*cast, persona])
     if requests:
         yield Event("status", {"text": "Из полумрака кто-то выступает…"})
         made, card_errors = await create_cards(
@@ -249,62 +295,90 @@ async def run_turn(
         for c in newcomers:
             yield Event("npc", c)
 
-    # 3. NPC voices, in parallel.
-    speakers: list[tuple[Char, str]] = []
+    # 3. Who speaks: the narrator, or a character with a card. Nobody speaks for the hero,
+    # and nobody twice in a row.
+    lines: list[tuple[Char | None, str]] = []
     for name, intent in planned:
-        if len(speakers) >= s.max_npc_speakers:
-            break
-        who = resolve(name, cast, made)
-        if who is not None and all(w["id"] != who["id"] for w, _ in speakers):
-            speakers.append((who, intent))
+        who = None if is_narrator(name) else resolve(name, [*cast, *newcomers], made)
+        if who is None and not is_narrator(name):
+            continue
+        if who is not None and who["id"] == persona["id"]:
+            continue
+        if lines and _same(lines[-1][0], who):
+            if who is None:  # two narrations in a row: one description
+                lines[-1] = (None, f"{lines[-1][1]} {intent}".strip())
+            continue
+        lines.append((who, intent))
+    if not lines:
+        lines.append((None, str(plan.get("scene") or "")))
 
-    voices: list[tuple[str, str]] = []
-    if speakers:
-        names = ", ".join(c["name"] for c, _ in speakers)
-        yield Event("status", {"text": f"Слово берут: {names}…"})
-        llm = llms("npc_voice")
-
-        async def speak(c: Char, intent: str) -> tuple[str, str]:
-            system, msgs = prompts.voice_messages(
-                inp.world, c, inp.history, inp.action, str(plan.get("scene", "")), intent
+    # 4. Each line is its own call: the narrator describes, every character speaks for
+    # itself from its own card and hears what was said before it.
+    scene, hook = str(plan.get("scene") or ""), str(plan.get("hook") or "")
+    history = [*inp.history, ("player", inp.action)]
+    present = [*inp.companions, *newcomers]
+    present += [c for c, _ in lines if c is not None and all(c["id"] != p["id"] for p in present)]
+    newcomer_ids = {c["id"] for c in newcomers}
+    out: list[Char] = []
+    narrated = False
+    for who, intent in lines:
+        if who is None:
+            role, name = "narrator", "Рассказчик"
+            system, msgs = prompts.narrator_messages(
+                inp.world,
+                inp.companions,
+                inp.encountered,
+                newcomers,
+                lore,
+                history,
+                scene,
+                intent,
+                "" if narrated else hook,
             )
-            text = await llm.complete(system, msgs, max_tokens=300)
-            return c["name"], strip_speaker(text, c["name"])
+            llm, max_tokens = llms("narrator"), 700
+            narrated = True
+        else:
+            role, name = "npc", who["name"]
+            system, msgs = prompts.voice_messages(inp.world, who, present, history, scene, intent)
+            llm, max_tokens = llms("npc_voice"), 300
+        yield Event("line_start", {"role": role, "name": name, "characterId": who and who["id"]})
+        chunks: list[str] = []
+        try:
+            async for delta in llm.stream(system, msgs, max_tokens=max_tokens):
+                chunks.append(delta)
+                yield Event("delta", {"text": delta})
+        except LLMError as exc:
+            if who is None:
+                raise
+            # One silent character must not cost the whole answer.
+            log.warning("npc voice failed: %s", exc)
+            yield Event("line_skip", {"name": name, "error": str(exc)})
+            continue
+        raw = "".join(chunks).strip()
+        text = clean_narration(raw) if who is None else clean_voice(raw, name)
+        if not text:
+            log.warning("empty line from %s", name)
+            yield Event("line_skip", {"name": name})
+            continue
+        meta: Char = {"intent": intent, "scene": scene}
+        if who is not None:
+            meta |= {"speaker": name, "characterId": who["id"]}
+            if who["id"] in newcomer_ids:
+                meta["newcomer"] = True
+            history.append(("npc", f"{name}: {text}"))
+        else:
+            history.append(("narrator", text))
+        line = {"role": role, "text": text, "meta": meta}
+        out.append(line)
+        yield Event("line", line)
+    if not out:
+        raise LLMError("модели вернули пустой ответ")
 
-        results = await asyncio.gather(*(speak(c, i) for c, i in speakers), return_exceptions=True)
-        for r in results:
-            if isinstance(r, BaseException):
-                if not isinstance(r, LLMError):
-                    raise r
-                log.warning("npc voice failed: %s", r)
-            elif r[1]:
-                voices.append(r)
-
-    # 4. Narrator writes the answer, streamed.
-    yield Event("status", {"text": "Перо скрипит по пергаменту…"})
-    system, msgs = prompts.narrator_messages(
-        inp.world,
-        inp.companions,
-        inp.encountered,
-        newcomers,
-        lore,
-        inp.history,
-        inp.action,
-        plan,
-        voices,
-    )
-    chunks: list[str] = []
-    async for delta in llms("narrator").stream(system, msgs, max_tokens=1500):
-        chunks.append(delta)
-        yield Event("delta", {"text": delta})
-    text = "".join(chunks).strip()
-    if not text:
-        raise LLMError("рассказчик вернул пустой ответ")
-
-    # 5. Safety net: whoever spoke or acted in the answer without a card gets one now.
-    if s.npc_scan:
+    # 5. Safety net: whoever the narration brought in without a card gets one now.
+    narration = "\n\n".join(ln["text"] for ln in out if ln["role"] == "narrator")
+    if s.npc_scan and narration:
         yield Event("status", {"text": "Летописец вносит в хронику новые лица…"})
-        found, errors = await scan_newcomers(llms, inp.world, [*cast, *newcomers], text)
+        found, errors = await scan_newcomers(llms, inp.world, [*cast, *newcomers], narration)
         card_errors += errors
         for c in found:
             yield Event("npc", c)
@@ -314,10 +388,9 @@ async def run_turn(
         plan["new_npc_error"] = "; ".join(card_errors)
     meta = {
         "director": plan,
-        "voices": [{"name": n, "text": t} for n, t in voices],
         "encounterRolled": encounter,
         "lore": [e.get("id") for e in lore],
         "newcomerIds": [c["id"] for c in newcomers],
         "prevLastSpawnTurn": inp.last_spawn_turn,
     }
-    yield Event("result", {"text": text, "meta": meta, "newcomers": newcomers})
+    yield Event("result", {"lines": out, "meta": meta, "newcomers": newcomers})

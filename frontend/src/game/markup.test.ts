@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseLine, parseMarkup, wrapAction } from "./markup";
+import { parseLine, parseMarkup, splitRemark, wrapAction } from "./markup";
 
 describe("roleplay markup", () => {
   it("splits actions and speech", () => {
@@ -26,5 +26,13 @@ describe("roleplay markup", () => {
   it("wraps a selection or inserts a pair of asterisks", () => {
     expect(wrapAction("Я сажусь. Привет", 0, 9)).toEqual({ value: "*Я сажусь.* Привет", caret: 11 });
     expect(wrapAction("Привет ", 7, 7)).toEqual({ value: "Привет **", caret: 8 });
+  });
+
+  it("finds a stage remark at the start of a character's line", () => {
+    expect(splitRemark("(выкрикивая) Я пришёл убить твоего короля!")).toEqual({
+      remark: "выкрикивая",
+      rest: "Я пришёл убить твоего короля!",
+    });
+    expect(splitRemark("Стой, кто идёт? (тихо)")).toEqual({ remark: "", rest: "Стой, кто идёт? (тихо)" });
   });
 });

@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app.db import SessionLocal
 from app.game import llm_settings, prompts
-from app.game.engine import strip_speaker
+from app.game.engine import clean_narration, clean_voice, planned_lines, strip_speaker
 from app.llm.adapter import ChatMessage, parse_json_object
 from app.models import UserSettings
 from tests.test_auth import register
@@ -54,7 +54,11 @@ class FakeLLM:
         self, system: str, messages: list[ChatMessage], **_: Any
     ) -> AsyncIterator[str]:
         self.calls.append((self.role, messages[-1].content))
-        for part in ["Свеча ", "гаснет."]:
+        if self.role == "npc_voice":
+            parts = ["(хмурясь) ", "Не здесь, ", "странник."]
+        else:
+            parts = ["Свеча ", "гаснет."]
+        for part in parts:
             yield part
 
 
@@ -143,17 +147,83 @@ async def test_turn_streams_and_persists(client: AsyncClient, fake_llm: dict[str
     events = sse(r.text)
     kinds = [k for k, _ in events]
     assert kinds[-1] == "done", events
-    assert "".join(d["text"] for k, d in events if k == "delta") == "Свеча гаснет."
+    # Every line of the answer streams on its own: the narrator, then the character.
+    starts = [d for k, d in events if k == "line_start"]
+    assert [(d["role"], d["name"]) for d in starts] == [
+        ("narrator", "Рассказчик"),
+        ("npc", "Брат Амвросий"),
+    ]
+    assert [d["text"] for k, d in events if k == "line"] == [
+        "Свеча гаснет.",
+        "(хмурясь) Не здесь, странник.",
+    ]
     roles = [role for role, _ in fake_llm["calls"]]
-    # The card model checks the answer for newcomers last.
-    assert roles == ["director", "npc_voice", "narrator", "npc_cards"]
-    # The narrator gets the director's plan and the NPC line.
-    narrator_prompt = fake_llm["calls"][2][1]
-    assert "Амвросий прячет кодекс" in narrator_prompt and "Не здесь, странник" in narrator_prompt
+    # The card model checks the narration for newcomers last.
+    assert roles == ["director", "narrator", "npc_voice", "npc_cards"]
+    # The character speaks for itself, from its own card, and hears the narration before it.
+    voice_prompt = fake_llm["calls"][2][1]
+    assert "Свеча гаснет" in voice_prompt and "Спрашиваю о кодексе" in voice_prompt
+    assert "предостеречь" in voice_prompt
 
     camp = events[-1][1]
-    assert [m["role"] for m in camp["messages"]] == ["narrator", "player", "narrator"]
-    assert camp["messages"][-1]["meta"]["voices"][0]["name"] == "Брат Амвросий"
+    msgs = camp["messages"]
+    assert [m["role"] for m in msgs] == ["narrator", "player", "narrator", "npc"]
+    assert msgs[-1]["meta"]["speaker"] == "Брат Амвросий"
+    assert msgs[-1]["text"] == "(хмурясь) Не здесь, странник."
+    # The turn's notes ride on the first line of the answer.
+    assert msgs[2]["meta"]["director"]["scene"] == "Амвросий прячет кодекс."
+    assert "director" not in msgs[3]["meta"]
+
+
+async def test_director_stages_lines(client: AsyncClient, fake_llm: dict[str, Any]) -> None:
+    """The director sets the order: characters answer each other with narration between,
+    nobody speaks twice in a row, the hero never gets a line, the narrator never speaks."""
+    await register(client)
+    wid = (await client.get("/api/worlds")).json()[0]["id"]
+    fake_llm["plan"] = {
+        "scene": "Стражник окликает, ассасин бросается вперёд.",
+        "lines": [
+            {"speaker": "стражник", "intent": "окликнуть"},
+            {"speaker": "NARRATOR", "intent": "тёмная фигура метнулась в сторону"},
+            {"speaker": "ассасин", "intent": "выкрикнуть угрозу королю"},
+            {"speaker": "ассасин", "intent": "ещё раз"},
+            {"speaker": "Ада", "intent": "герой отвечает"},
+            {"speaker": "стражник", "intent": "поднять тревогу"},
+        ],
+        "new_npcs": [
+            {"name": "стражник", "concept": "страж у ворот"},
+            {"name": "ассасин", "concept": "убийца"},
+        ],
+    }
+    world = (await client.get(f"/api/worlds/{wid}")).json()
+    world["persona"]["name"] = "Ада"
+    draft = {k: v for k, v in world.items() if k not in ("id", "createdAt")}
+    assert (await client.put(f"/api/worlds/{wid}", json=draft)).status_code == 200
+    fake_llm["names"] = ["Стражник Ганс", "Ассасин"]
+    events = sse(
+        (await client.post(f"/api/worlds/{wid}/campaign/turn", json={"action": "Иду"})).text
+    )
+    assert events[-1][0] == "done", events
+    msgs = events[-1][1]["messages"]
+    answer = [(m["role"], (m["meta"] or {}).get("speaker")) for m in msgs[2:]]
+    assert answer == [
+        ("npc", "Стражник Ганс"),
+        ("narrator", None),
+        ("npc", "Ассасин"),
+        ("npc", "Стражник Ганс"),
+    ]
+    # The second guard's line hears the assassin's one.
+    voices = [p for r, p in fake_llm["calls"] if r == "npc_voice"]
+    assert "Ассасин: (хмурясь)" in voices[-1] and "поднять тревогу" in voices[-1]
+    newcomers = {c["id"] for c in events[-1][1]["encountered"]}
+    assert {m["meta"]["characterId"] for m in msgs if m["role"] == "npc"} == newcomers
+
+    # Regenerate replaces the whole answer.
+    fake_llm.update(plan=None, names=[])
+    events = sse((await client.post(f"/api/worlds/{wid}/campaign/regenerate")).text)
+    camp = events[-1][1]
+    assert [m["role"] for m in camp["messages"]] == ["narrator", "player", "narrator", "npc"]
+    assert camp["encountered"] == []
 
 
 async def test_new_npc_and_regenerate(client: AsyncClient, fake_llm: dict[str, Any]) -> None:
@@ -172,7 +242,7 @@ async def test_new_npc_and_regenerate(client: AsyncClient, fake_llm: dict[str, A
     events = sse((await client.post(f"/api/worlds/{wid}/campaign/regenerate")).text)
     camp = events[-1][1]
     assert camp["encountered"] == []
-    assert [m["role"] for m in camp["messages"]] == ["narrator", "player", "narrator"]
+    assert [m["role"] for m in camp["messages"]] == ["narrator", "player", "narrator", "npc"]
 
 
 async def test_turn_without_provider_reports_error(client: AsyncClient) -> None:
@@ -200,14 +270,26 @@ def test_strip_speaker_and_markup_in_prompts() -> None:
     assert strip_speaker("Грета: *Кивает.* Да.", "Грета") == "*Кивает.* Да."
     assert strip_speaker("**Старый Ян:** Ну?", "Старый Ян") == "Ну?"
     assert strip_speaker("*Кивает.* Грета знает.", "Грета") == "*Кивает.* Грета знает."
+    assert clean_voice("Грета: «Да, сударь.»", "Грета") == "Да, сударь."
+    assert clean_voice("(тихо) «Да», — «нет».", "Грета") == "(тихо) «Да», — «нет»."
+    assert clean_narration("Рассказчик: *Дверь скрипит.*") == "Дверь скрипит."
     world = {"title": "Т", "persona": {"name": "Ада"}}
-    plan = {"scene": "s"}
-    system, _ = prompts.narrator_messages(world, [], [], [], [], [], "*Сажусь.* Привет", plan, [])
-    assert prompts.OUTPUT_MARKUP in system and prompts.PLAYER_MARKUP in system
-    system, _ = prompts.director_messages(world, [], [], [], [], "x", False, 2)
-    assert prompts.PLAYER_MARKUP in system and "{" in system
-    system, _ = prompts.voice_messages(world, {"name": "Грета"}, [], "x", "s", "i")
-    assert prompts.OUTPUT_MARKUP in system
+    hist = [("player", "*Сажусь.* Привет")]
+    system, _ = prompts.narrator_messages(world, [], [], [], [], hist, "s", "i")
+    assert prompts.NARRATION_MARKUP in system and prompts.PLAYER_MARKUP in system
+    system, _ = prompts.director_messages(world, [], [], [], [], "x", False, 6)
+    assert prompts.PLAYER_MARKUP in system and "NARRATOR" in system and "lines" in system
+    system, msgs = prompts.voice_messages(world, {"name": "Грета"}, [], hist, "s", "i")
+    assert prompts.VOICE_MARKUP in system and "Ада: *Сажусь.* Привет" in msgs[0].content
+
+
+def test_planned_lines() -> None:
+    plan = {"lines": [{"speaker": "Ян", "intent": "a"}, {"intent": "b"}, "x"]}
+    assert planned_lines(plan, 6) == [("Ян", "a"), ("NARRATOR", "b")]
+    # Plans in the older shape: narration first, then the speakers.
+    old = {"scene": "s", "speakers": [{"name": "Ян", "intent": "a"}]}
+    assert planned_lines(old, 6) == [("NARRATOR", "s"), ("Ян", "a")]
+    assert planned_lines({"lines": [{"speaker": "Ян"}] * 9}, 3) == [("Ян", "")] * 3
 
 
 async def test_edit_world_mid_game(client: AsyncClient, fake_llm: dict[str, Any]) -> None:
@@ -312,7 +394,7 @@ async def test_edit_player_line(client: AsyncClient, fake_llm: dict[str, Any]) -
     assert all("Стучу трижды" in prompt for _, prompt in fake_llm["calls"][:-1])
     assert any("Откройте!" in prompt for _, prompt in fake_llm["calls"])
     roles = [m["role"] for m in events[-1][1]["messages"]]
-    assert roles == ["narrator", "player", "narrator", "player", "narrator"]
+    assert roles == ["narrator", "player", "narrator", "npc", "player", "narrator", "npc"]
 
     # Not the player's line, empty text, someone else's id.
     narrator = after[0]
@@ -350,7 +432,7 @@ async def test_called_character_gets_a_card(client: AsyncClient, fake_llm: dict[
     assert [d["name"] for k, d in events if k == "npc"] == ["Привратник Ульрих"]
     camp = events[-1][1]
     assert [c["name"] for c in camp["encountered"]] == ["Привратник Ульрих"]
-    assert [v["name"] for v in camp["messages"][-1]["meta"]["voices"]] == [
+    assert [m["meta"]["speaker"] for m in camp["messages"] if m["role"] == "npc"] == [
         "Брат Амвросий",
         "Привратник Ульрих",
     ]
@@ -383,8 +465,8 @@ async def test_declared_and_scanned_newcomers(
     camp = events[-1][1]
     assert [c["name"] for c in camp["encountered"]] == ["Ганс", "Старуха Марта"]
     # The guard, named "стражник" by the director, speaks with his new card.
-    assert [v["name"] for v in camp["messages"][-1]["meta"]["voices"]] == ["Ганс"]
-    assert len(camp["messages"][-1]["meta"]["newcomerIds"]) == 2
+    assert [m["meta"]["speaker"] for m in camp["messages"] if m["role"] == "npc"] == ["Ганс"]
+    assert len(camp["messages"][2]["meta"]["newcomerIds"]) == 2
 
     # Rewriting the answer forgets both newcomers.
     fake_llm.update(plan=None, scan=[], names=[])
@@ -399,6 +481,7 @@ def test_card_rule_in_director_prompts() -> None:
     assert "позвали" in msgs[0].content
     system, _ = prompts.god_director_messages(world, [], [], [], [], False, 4)
     assert "new_npcs" in system and "укажи в lines" in system
+    assert "укажи в lines" in prompts.director_messages(world, [], [], [], [], "x", False, 6)[0]
 
 
 async def test_delete_player_line_rolls_back(client: AsyncClient, fake_llm: dict[str, Any]) -> None:
@@ -429,25 +512,30 @@ async def test_delete_player_line_rolls_back(client: AsyncClient, fake_llm: dict
         "narrator",
         "player",
         "narrator",
+        "npc",
         "player",
         "narrator",
+        "npc",
         "system",
         "system",
         "player",
         "narrator",
+        "npc",
     ]
-    second = camp["messages"][3]
+    second = camp["messages"][4]
 
     # Only the player's own lines can be deleted.
     r = await client.delete(f"/api/worlds/{wid}/campaign/messages/{camp['messages'][2]['id']}")
     assert r.status_code == 409
-    r = await client.delete(f"/api/worlds/{wid}/campaign/messages/{camp['messages'][5]['id']}")
+    r = await client.delete(f"/api/worlds/{wid}/campaign/messages/{camp['messages'][3]['id']}")
+    assert r.status_code == 409
+    r = await client.delete(f"/api/worlds/{wid}/campaign/messages/{camp['messages'][7]['id']}")
     assert r.status_code == 409
 
     # The last line: only it and its answer go, the party moves stay.
-    r = await client.delete(f"/api/worlds/{wid}/campaign/messages/{camp['messages'][7]['id']}")
+    r = await client.delete(f"/api/worlds/{wid}/campaign/messages/{camp['messages'][9]['id']}")
     assert r.status_code == 200, r.text
-    assert [m["id"] for m in r.json()["messages"]] == [m["id"] for m in camp["messages"][:7]]
+    assert [m["id"] for m in r.json()["messages"]] == [m["id"] for m in camp["messages"][:9]]
     party = [x for x in initial if x != amb["id"]] + [hugo["id"]]
     assert [c["id"] for c in r.json()["companions"]] == party
 
@@ -455,7 +543,7 @@ async def test_delete_player_line_rolls_back(client: AsyncClient, fake_llm: dict
     r = await client.delete(f"/api/worlds/{wid}/campaign/messages/{second['id']}")
     assert r.status_code == 200, r.text
     after = r.json()
-    assert [m["id"] for m in after["messages"]] == [m["id"] for m in camp["messages"][:3]]
+    assert [m["id"] for m in after["messages"]] == [m["id"] for m in camp["messages"][:4]]
     assert after["encountered"] == []
     assert sorted(c["id"] for c in after["companions"]) == sorted(initial)
     async with SessionLocal() as db:
@@ -471,7 +559,7 @@ async def test_delete_player_line_rolls_back(client: AsyncClient, fake_llm: dict
         (await client.post(f"/api/worlds/{wid}/campaign/turn", json={"action": "Снова"})).text
     )
     assert events[-1][0] == "done"
-    assert [m["role"] for m in events[-1][1]["messages"]][-2:] == ["player", "narrator"]
+    assert [m["role"] for m in events[-1][1]["messages"]][-3:] == ["player", "narrator", "npc"]
     r = await client.delete(
         f"/api/worlds/{wid}/campaign/messages/00000000-0000-0000-0000-000000000000"
     )
