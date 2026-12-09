@@ -402,7 +402,7 @@ def rollback_state(
         prev = [
             int(x.meta["prevLastSpawnTurn"])
             for x in sorted(gone, key=lambda x: x.seq)
-            if x.role == "narrator" and x.meta and "prevLastSpawnTurn" in x.meta
+            if x.role in ANSWER_ROLES and x.meta and "prevLastSpawnTurn" in x.meta
         ]
         if prev:
             state["lastSpawnTurn"] = prev[0]
@@ -426,6 +426,32 @@ def _history(msgs: list[Message]) -> list[tuple[str, str]]:
         else:
             out.append((m.role, m.text))
     return out
+
+
+ANSWER_ROLES = ("narrator", "npc")
+
+
+def _last_answer(msgs: list[Message]) -> tuple[Message, list[Message]] | None:
+    """The player's last line and the answer written to it (narration and characters'
+    lines), if the chronicle ends with one."""
+    for i in range(len(msgs) - 1, -1, -1):
+        if msgs[i].role == "player":
+            after = msgs[i + 1 :]
+            if after and all(m.role in ANSWER_ROLES for m in after):
+                return msgs[i], after
+            return None
+        if msgs[i].role not in ANSWER_ROLES:
+            return None
+    return None
+
+
+def _turn_meta(answer: list[Message]) -> dict[str, Any]:
+    """The notes of a whole answer: on its first line (or on the single narrator
+    message of answers written before characters spoke for themselves)."""
+    for m in answer:
+        if m.meta and "prevLastSpawnTurn" in m.meta:
+            return m.meta
+    return (answer[0].meta or {}) if answer else {}
 
 
 def _sse(event: str, data: Any) -> str:
@@ -488,16 +514,17 @@ def _stream(user_id: uuid.UUID, world_id: uuid.UUID, action: str | None) -> Stre
 
                 state = c.state
                 last_spawn = int(state.get("lastSpawnTurn", 0))
-                replaced: Message | None = None
+                replaced: list[Message] = []
                 if action is None:
-                    if len(msgs) < 2 or msgs[-1].role != "narrator" or msgs[-2].role != "player":
+                    answer = _last_answer(msgs)
+                    if answer is None:
                         msg = "Переписать можно только ответ на твой ход"
                         yield _sse("error", {"message": msg})
                         return
-                    replaced = msgs[-1]
-                    turn_action = msgs[-2].text
-                    history_msgs = msgs[:-2]
-                    meta = replaced.meta or {}
+                    player, replaced = answer
+                    turn_action = player.text
+                    history_msgs = msgs[: msgs.index(player)]
+                    meta = _turn_meta(replaced)
                     last_spawn = int(meta.get("prevLastSpawnTurn", last_spawn))
                     dropped = set(meta.get("newcomerIds") or [])
                     if meta.get("newcomerId"):  # answers written before several newcomers
@@ -534,15 +561,19 @@ def _stream(user_id: uuid.UUID, world_id: uuid.UUID, action: str | None) -> Stre
                 async for ev in run_turn(inp, llms, random.Random()):  # noqa: S311
                     if ev.kind == "result":
                         result = ev.data
+                    elif ev.kind == "line_skip":
+                        continue
                     else:
                         yield _sse(ev.kind, ev.data)
                 assert result is not None
 
                 # Persist the turn only once it has fully succeeded.
                 seq = await _next_seq(db, c.id)
-                if replaced is not None:
-                    await db.delete(replaced)
-                    seq = replaced.seq
+                if replaced:
+                    seq = replaced[0].seq
+                    for old in replaced:
+                        await db.delete(old)
+                    await db.flush()
                 else:
                     db.add(Message(campaign_id=c.id, seq=seq, role="player", text=turn_action))
                     seq += 1
@@ -550,21 +581,24 @@ def _stream(user_id: uuid.UUID, world_id: uuid.UUID, action: str | None) -> Stre
                 born = {
                     k: v
                     for k, v in state.get("born", {}).items()
-                    if replaced is None or v < replaced.seq
+                    if not replaced or v < replaced[0].seq
                 }
                 if newcomers:
                     encountered = [*encountered, *newcomers]
                     last_spawn = turn
                     born |= {x["id"]: seq for x in newcomers}
-                db.add(
-                    Message(
-                        campaign_id=c.id,
-                        seq=seq,
-                        role="narrator",
-                        text=result["text"],
-                        meta=result["meta"],
+                # The turn's own notes (plan, dice, newcomers) ride on its first line.
+                for i, line in enumerate(result["lines"]):
+                    meta = {**line["meta"], **result["meta"]} if i == 0 else line["meta"]
+                    db.add(
+                        Message(
+                            campaign_id=c.id,
+                            seq=seq + i,
+                            role=line["role"],
+                            text=line["text"],
+                            meta=meta,
+                        )
                     )
-                )
                 c.state = {
                     **state,
                     "companions": companions,
@@ -593,7 +627,10 @@ def _stream(user_id: uuid.UUID, world_id: uuid.UUID, action: str | None) -> Stre
     responses={200: {"content": {"text/event-stream": {}}}},
 )
 async def play_turn(world_id: uuid.UUID, data: TurnRequest, user: CurrentUser) -> StreamingResponse:
-    """Server-sent events: status, npc, delta (narration chunks), then done (campaign) or error."""
+    """Server-sent events: status, npc (a new card), then for every line of the answer
+    line_start {role, name, characterId}, delta (its text as written) and line
+    {role, text, meta}; then done (the saved campaign) or error. Nothing is saved
+    until the whole answer is written."""
     return _stream(user.id, world_id, data.action.strip())
 
 
@@ -603,7 +640,7 @@ async def play_turn(world_id: uuid.UUID, data: TurnRequest, user: CurrentUser) -
     responses={200: {"content": {"text/event-stream": {}}}},
 )
 async def regenerate(world_id: uuid.UUID, user: CurrentUser) -> StreamingResponse:
-    """Rewrites the last narrator answer. Same events as /turn."""
+    """Rewrites the whole answer to the player's last line. Same events as /turn."""
     return _stream(user.id, world_id, None)
 
 

@@ -30,7 +30,8 @@ class Settings(BaseSettings):
     # NPC encounters are decided by code, not by the LLM.
     encounter_chance: float = 0.3  # chance per player turn once the cooldown has passed
     encounter_cooldown_turns: int = 3  # turns between two random encounters
-    max_npc_speakers: int = 2  # NPC voices generated per turn
+    # A player's turn: the director stages up to this many lines (narrator and characters).
+    turn_lines: int = 6
     max_new_npcs: int = 3  # new character cards per turn (or god-mode round)
     # After each answer, ask the card model whether anyone without a card spoke or acted.
     npc_scan: bool = True

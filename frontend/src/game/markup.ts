@@ -38,3 +38,9 @@ export function wrapAction(value: string, start: number, end: number): { value: 
   const wrapped = `*${selected}*`;
   return { value: value.slice(0, start) + wrapped + value.slice(end), caret: start + wrapped.length };
 }
+
+/** A character's line may open with a stage remark: "(выкрикивая) Я пришёл…". */
+export function splitRemark(text: string): { remark: string; rest: string } {
+  const m = /^\s*\(([^()]{1,160})\)\s*/.exec(text);
+  return m ? { remark: m[1].trim(), rest: text.slice(m[0].length) } : { remark: "", rest: text };
+}

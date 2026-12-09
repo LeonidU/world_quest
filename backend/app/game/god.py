@@ -17,12 +17,13 @@ from app.game.engine import (
     Char,
     Event,
     LLMFactory,
+    clean_narration,
+    clean_voice,
     create_cards,
     matching_lore,
     newcomer_requests,
     resolve,
     roll_encounter,
-    strip_speaker,
 )
 from app.llm.adapter import LLMError
 
@@ -146,9 +147,8 @@ async def run_auto(
             async for delta in llm.stream(system, msgs, max_tokens=max_tokens):
                 chunks.append(delta)
                 yield Event("delta", {"text": delta})
-            text = "".join(chunks).strip()
-            if who is not None:
-                text = strip_speaker(text, name)
+            raw = "".join(chunks).strip()
+            text = clean_narration(raw) if who is None else clean_voice(raw, name)
             if not text:
                 log.warning("empty god-mode line from %s", name)
                 continue

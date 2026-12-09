@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Link, useParams } from "react-router";
 import {
   useAutoScene,
@@ -15,61 +15,97 @@ import {
   type TurnProgress,
 } from "../game/hooks";
 import type { Backstage, Character, Message } from "../game/types";
-import { wrapAction } from "../game/markup";
+import { parseMarkup, splitRemark, wrapAction } from "../game/markup";
+import type { LiveLine } from "../game/api";
 import { RichText as Paragraphs } from "../game/RichText";
 import { AppShell, Panel } from "../ui";
 
 function NarratorMessage({ message }: { message: Message }) {
   const meta = message.meta;
+  // Answers written before characters spoke for themselves are one long manuscript.
+  const single = !!meta && meta.intent === undefined;
   return (
-    <div className="msg narrator manuscript">
+    <div className={single || !meta ? "msg narrator manuscript" : "msg narrator line"}>
       <Paragraphs text={message.text} />
-      {meta && (meta.intent !== undefined ? <GodNotes meta={meta} /> : <BackstageNotes meta={meta} />)}
+      {meta && (single ? <BackstageNotes meta={meta} /> : <LineNotes meta={meta} />)}
     </div>
   );
 }
 
-/** God mode: a character's own line. */
+/** "Имя: (ремарка) реплика": a character's own line, in its own box. */
+function Speech({ name, text, children }: { name: string; text: string; children?: ReactNode }) {
+  const { remark, rest } = splitRemark(text);
+  const [first = [], ...more] = parseMarkup(rest);
+  return (
+    <div className="msg npc line">
+      <p>
+        <span className="who">{name}:</span>{" "}
+        {remark && <i className="remark">({remark})</i>}{remark && " "}
+        {first.map((s, j) => (
+          <span key={j} className={s.kind}>{s.text}</span>
+        ))}
+      </p>
+      {more.map((segments, i) => (
+        <p key={i}>
+          {segments.map((s, j) => (
+            <span key={j} className={s.kind}>{s.text}</span>
+          ))}
+        </p>
+      ))}
+      {children}
+    </div>
+  );
+}
+
 function NpcLine({ message }: { message: Message }) {
   return (
-    <div className="msg npc">
-      <span className="who">{message.meta?.speaker ?? "?"}</span>
-      <Paragraphs text={message.text} />
-      {message.meta && <GodNotes meta={message.meta} />}
-    </div>
+    <Speech name={message.meta?.speaker ?? "?"} text={message.text}>
+      {message.meta && <LineNotes meta={message.meta} />}
+    </Speech>
   );
 }
 
-/** God mode: what the director wanted from a line. */
-function GodNotes({ meta }: { meta: Backstage }) {
-  if (!meta.intent && !meta.scene && !meta.director) return null;
+/** What the director wanted from a line; on the first line of an answer, its whole plan. */
+function LineNotes({ meta }: { meta: Backstage }) {
+  const d = meta.director;
+  if (!meta.intent && !meta.scene && !d) return null;
   return (
     <details className="backstage">
       <summary>За кулисами</summary>
       {meta.scene && <p><em>Сцена:</em> {meta.scene}</p>}
+      {d?.hook && <p><em>Зацепка:</em> {d.hook}</p>}
+      {d?.lines && d.lines.length > 0 && (
+        <p>
+          <em>Порядок:</em>{" "}
+          {d.lines.map((l) => (l.speaker === "NARRATOR" ? "рассказчик" : l.speaker)).join(" → ")}
+        </p>
+      )}
       {meta.intent && <p><em>Замысел:</em> {meta.intent}</p>}
-      {meta.director?.error && <p className="error">Режиссёр: {meta.director.error}</p>}
-      {meta.director?.new_npc_error && <p className="error">Генератор карточек: {meta.director.new_npc_error}</p>}
+      {meta.encounterRolled !== undefined && (
+        <p><em>Бросок встречи:</em> {meta.encounterRolled ? "выпала встреча" : "без встречи"}</p>
+      )}
+      {d?.error && <p className="error">Режиссёр: {d.error}</p>}
+      {d?.new_npc_error && <p className="error">Генератор карточек: {d.new_npc_error}</p>}
     </details>
   );
 }
 
+/** A line being written or already written but not yet saved. */
+function Live({ line }: { line: LiveLine }) {
+  if (line.role === "npc") return <Speech name={line.name} text={line.text || "…"} />;
+  if (!line.text) return null;
+  return (
+    <div className="msg narrator line">
+      <Paragraphs text={line.text} />
+    </div>
+  );
+}
+
 /** God mode: the line being written right now. */
-function LiveLine({ progress }: { progress: AutoProgress }) {
-  const cur = progress.current;
+function LiveGodLine({ progress }: { progress: AutoProgress }) {
   return (
     <>
-      {cur && cur.role === "npc" && (
-        <div className="msg npc">
-          <span className="who">{cur.name}</span>
-          <Paragraphs text={cur.text || "…"} />
-        </div>
-      )}
-      {cur && cur.role === "narrator" && cur.text && (
-        <div className="msg narrator manuscript">
-          <Paragraphs text={cur.text} />
-        </div>
-      )}
+      {progress.current && <Live line={progress.current} />}
       {progress.status && <p className="msg pending">{progress.status}</p>}
     </>
   );
@@ -368,7 +404,7 @@ function GodWill(props: { message: Message; disabled: boolean; doomed: boolean; 
   );
 }
 
-/** The turn being written right now: player's action, then narration as it streams in. */
+/** The turn being written right now: player's action, then the answer line by line. */
 function LiveTurn({ progress, personaName }: { progress: TurnProgress; personaName: string }) {
   return (
     <>
@@ -378,12 +414,11 @@ function LiveTurn({ progress, personaName }: { progress: TurnProgress; personaNa
           <Paragraphs text={progress.action} />
         </div>
       )}
-      {progress.text && (
-        <div className="msg narrator manuscript">
-          <Paragraphs text={progress.text} />
-        </div>
-      )}
-      <p className="msg pending">{progress.status}</p>
+      {progress.lines.map((line, i) => (
+        <Live key={i} line={line} />
+      ))}
+      {progress.current && <Live line={progress.current} />}
+      {progress.status && <p className="msg pending">{progress.status}</p>}
     </>
   );
 }
@@ -409,7 +444,10 @@ export function GamePage() {
 
   const messages = campaign.data?.messages ?? [];
   const lastId = messages.at(-1)?.id;
-  const streamed = (turn.progress?.text.length ?? 0) + (auto.progress?.current?.text.length ?? 0);
+  const streamed =
+    (turn.progress?.lines.length ?? 0) +
+    (turn.progress?.current?.text.length ?? 0) +
+    (auto.progress?.current?.text.length ?? 0);
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ behavior: "smooth", block: "end" });
   }, [lastId, streamed, turn.busy, auto.busy]);
@@ -435,9 +473,15 @@ export function GamePage() {
   const persona = world.data.persona;
   const all = [...companions, ...encountered];
   const open = all.find((c) => c.id === openId) ?? null;
-  const canRegenerate = messages.at(-1)?.role === "narrator" && messages.at(-2)?.role === "player";
+  // The last answer: the narration and characters' lines after the player's last line.
+  const lastPlayer = messages.findLastIndex((m) => m.role === "player");
+  const canRegenerate =
+    !god &&
+    lastPlayer >= 0 &&
+    lastPlayer < messages.length - 1 &&
+    messages.slice(lastPlayer + 1).every((m) => m.role === "narrator" || m.role === "npc");
   // While an answer is being rewritten, hide the old one.
-  const shown = turn.progress?.action === null ? messages.slice(0, -1) : messages;
+  const shown = turn.progress?.action === null && canRegenerate ? messages.slice(0, lastPlayer + 1) : messages;
   // A line about to be deleted: it and everything after it are dimmed until confirmed.
   const doomIndex = doomFrom === null || busy ? -1 : messages.findIndex((m) => m.id === doomFrom);
   const askDelete = (id: string) => {
@@ -457,7 +501,7 @@ export function GamePage() {
       if (!c) setAction(text); // give the action back so it can be resent
     });
   };
-  const answeredLineId = canRegenerate ? messages.at(-2)?.id : undefined;
+  const answeredLineId = canRegenerate ? messages[lastPlayer].id : undefined;
   const saveLine = (id: string) => async (text: string, rewrite: boolean) => {
     if (text !== messages.find((m) => m.id === id)?.text) {
       await editMessage.mutateAsync({ id, text });
@@ -558,7 +602,7 @@ export function GamePage() {
               );
             })}
             {turn.progress && <LiveTurn progress={turn.progress} personaName={world.data.persona.name} />}
-            {auto.progress && <LiveLine progress={auto.progress} />}
+            {auto.progress && <LiveGodLine progress={auto.progress} />}
             <div ref={endRef} />
           </div>
 

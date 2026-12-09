@@ -83,17 +83,25 @@ async function fakeServer(input: RequestInfo | URL, init?: RequestInit): Promise
   if (key === "POST /api/worlds/w1/campaign/turn") {
     const { action } = JSON.parse(body!);
     campaign.messages.push({ id: "p", role: "player", text: action, createdAt: "" });
-    campaign.messages.push({
-      id: "n",
-      role: "narrator",
-      text: "Свеча гаснет.",
-      createdAt: "",
-      meta: { director: { scene: "Темнеет" }, voices: [], encounterRolled: false },
-    });
+    const narration = { role: "narrator", text: "Свеча гаснет.", meta: { intent: "темнеет", scene: "Темнеет" } };
+    const speech = {
+      role: "npc",
+      text: "(шёпотом) Не здесь, странник.",
+      meta: { intent: "предостеречь", scene: "Темнеет", speaker: "Брат Амвросий", characterId: "c1" },
+    };
+    campaign.messages.push(
+      { id: "n", createdAt: "", ...narration, meta: { ...narration.meta, director: { scene: "Темнеет" }, encounterRolled: false } },
+      { id: "v", createdAt: "", ...speech },
+    );
     const sse = [
       ["status", { text: "Режиссёр обдумывает сцену…" }],
+      ["line_start", { role: "narrator", name: "Рассказчик", characterId: null }],
       ["delta", { text: "Свеча " }],
       ["delta", { text: "гаснет." }],
+      ["line", narration],
+      ["line_start", { role: "npc", name: "Брат Амвросий", characterId: "c1" }],
+      ["delta", { text: "(шёпотом) Не здесь, странник." }],
+      ["line", speech],
       ["done", db.campaign],
     ]
       .map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`)
@@ -124,10 +132,12 @@ async function fakeServer(input: RequestInfo | URL, init?: RequestInit): Promise
     return new Response(sse, { headers: { "Content-Type": "text/event-stream" } });
   }
   if (key === "POST /api/worlds/w1/campaign/regenerate") {
-    const line = campaign.messages.at(-2)!;
-    campaign.messages[campaign.messages.length - 1] = {
-      id: "n2", role: "narrator", text: `Ответ на «${line.text}».`, createdAt: "", meta: null,
-    };
+    const at = campaign.messages.findLastIndex((m) => m.role === "player");
+    const line = campaign.messages[at];
+    campaign.messages = [
+      ...campaign.messages.slice(0, at + 1),
+      { id: "n2", role: "narrator", text: `Ответ на «${line.text}».`, createdAt: "", meta: { intent: "" } },
+    ];
     const sse = [["delta", { text: "…" }], ["done", db.campaign]]
       .map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`)
       .join("");
@@ -273,7 +283,7 @@ describe("god mode", () => {
     expect(JSON.parse(db.lastAutoBody!)).toEqual({ limit: 2, direction: "В ворота стучат" });
     expect(screen.getByText("Воля богов: В ворота стучат")).toBeInTheDocument();
     const lines = document.querySelectorAll(".msg.npc .who");
-    expect(Array.from(lines, (x) => x.textContent)).toEqual(["Мартин", "Брат Амвросий"]);
+    expect(Array.from(lines, (x) => x.textContent)).toEqual(["Мартин:", "Брат Амвросий:"]);
     expect(screen.getByRole("button", { name: "Продолжить" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Главный герой" })).toBeInTheDocument();
   });
@@ -323,7 +333,7 @@ describe("game", () => {
     expect(await screen.findByRole("heading", { name: "Ильза Травница" })).toBeInTheDocument();
   });
 
-  it("shows the player's action and the narrator's answer", async () => {
+  it("shows the answer as separate lines: narration, then the character's own speech", async () => {
     renderApp("/worlds/w1/play");
     const user = userEvent.setup();
     const input = await screen.findByLabelText("Твой ход");
@@ -332,7 +342,14 @@ describe("game", () => {
     expect(await screen.findByText("Свеча гаснет.")).toBeInTheDocument();
     expect(screen.getByText("Я закрываю дверь")).toBeInTheDocument();
     expect(document.querySelectorAll(".msg.narrator")).toHaveLength(2);
-    expect(screen.getByText("За кулисами")).toBeInTheDocument();
+    // The character's line is its own box: "Брат Амвросий: (шёпотом) Не здесь, странник."
+    const speech = document.querySelector(".msg.npc.line")!;
+    expect(speech.querySelector(".who")!.textContent).toBe("Брат Амвросий:");
+    expect(speech.querySelector(".remark")!.textContent).toBe("(шёпотом)");
+    expect(speech.textContent).toContain("Не здесь, странник.");
+    expect(screen.getAllByText("За кулисами")).toHaveLength(2);
+    // The whole answer can be rewritten.
+    expect(screen.getByRole("button", { name: "Переписать" })).toBeEnabled();
   });
 
   it("corrects the player's last line and rewrites the answer to it", async () => {

@@ -298,7 +298,10 @@ export interface paths {
         put?: never;
         /**
          * Play Turn
-         * @description Server-sent events: status, npc, delta (narration chunks), then done (campaign) or error.
+         * @description Server-sent events: status, npc (a new card), then for every line of the answer
+         *     line_start {role, name, characterId}, delta (its text as written) and line
+         *     {role, text, meta}; then done (the saved campaign) or error. Nothing is saved
+         *     until the whole answer is written.
          */
         post: operations["play_turn"];
         delete?: never;
@@ -318,7 +321,7 @@ export interface paths {
         put?: never;
         /**
          * Regenerate
-         * @description Rewrites the last narrator answer. Same events as /turn.
+         * @description Rewrites the whole answer to the player's last line. Same events as /turn.
          */
         post: operations["regenerate"];
         delete?: never;

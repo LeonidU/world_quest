@@ -800,3 +800,33 @@ input[type="range"] { padding: 0; box-shadow: none; border: 0; background: none;
 button.danger { border-color: var(--c-error); }
 button.ghost.danger-ghost { color: var(--c-vellum-dim); }
 button.ghost.danger-ghost:hover:not(:disabled) { color: var(--c-error); border-color: rgba(224, 121, 107, 0.5); }
+
+/* ---------- An answer as separate lines: narration and every character's speech ---------- */
+/* Each line is its own box: "Стражник: Стой, кто идёт?", then the narrator, then the next. */
+.msg.line {
+  clear: both;
+  padding: 10px 16px;
+  border: 1px solid var(--c-mortar);
+  background: var(--c-stone-2);
+  border-radius: 2px;
+  margin-bottom: 0.8em;
+}
+.msg.narrator.line {
+  line-height: 1.7;
+  color: var(--c-vellum);
+  hyphens: auto;
+}
+.msg.narrator.line p { margin: 0 0 0.4em; font-size: 1.08rem; }
+.msg.narrator.line p:last-of-type { margin-bottom: 0; }
+.msg.npc.line {
+  border-left: 3px solid var(--c-gold);
+  background: linear-gradient(90deg, var(--c-candle), transparent 60%), var(--c-stone-2);
+}
+.msg.npc.line p { margin: 0; line-height: 1.6; }
+.msg.npc.line p + p { margin-top: 0.3em; }
+.msg.npc.line .who {
+  display: inline;
+  margin-right: 0.15em;
+}
+.msg.npc .remark { font-style: italic; color: var(--c-vellum-dim); }
+.msg.player { margin-bottom: 0.8em; }

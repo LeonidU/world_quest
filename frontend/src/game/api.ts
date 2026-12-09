@@ -83,10 +83,18 @@ export const deleteMessage = (worldId: string, messageId: string) =>
     }),
   );
 
+/** A line of an answer as it is written: the narrator's description or a character's speech. */
+export type LiveLine = { role: "npc" | "narrator"; name: string; text: string };
+
 export type TurnEvent =
   | { kind: "status"; text: string }
   | { kind: "npc"; character: Character }
-  | { kind: "delta"; text: string };
+  | { kind: "lineStart"; role: "npc" | "narrator"; name: string }
+  | { kind: "delta"; text: string }
+  /** A finished line of the answer; the whole answer is saved once it is complete. */
+  | { kind: "line"; line: LiveLine }
+  /** A character fell silent (its model failed or said nothing); the answer goes on. */
+  | { kind: "lineSkip" };
 
 /** Reads server-sent events from a POST and resolves with the campaign of the "done" event. */
 async function streamEvents(
@@ -151,7 +159,19 @@ export function streamTurn(
     action === null ? undefined : { action },
     (event, payload) => {
       if (event === "status" || event === "delta") onEvent({ kind: event, text: String(payload.text ?? "") });
-      if (event === "npc") onEvent({ kind: "npc", character: payload as unknown as Character });
+      else if (event === "npc") onEvent({ kind: "npc", character: payload as unknown as Character });
+      else if (event === "line_start")
+        onEvent({ kind: "lineStart", role: payload.role as "npc" | "narrator", name: String(payload.name ?? "") });
+      else if (event === "line")
+        onEvent({
+          kind: "line",
+          line: {
+            role: payload.role as "npc" | "narrator",
+            name: String((payload.meta as { speaker?: string } | undefined)?.speaker ?? ""),
+            text: String(payload.text ?? ""),
+          },
+        });
+      else if (event === "line_skip") onEvent({ kind: "lineSkip" });
     },
     signal,
   );

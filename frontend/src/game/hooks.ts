@@ -97,7 +97,10 @@ export type TurnProgress = {
   /** The player's action, or null when the last answer is being rewritten. */
   action: string | null;
   status: string;
-  text: string;
+  /** Lines of the answer already written (saved together once the answer is complete). */
+  lines: server.LiveLine[];
+  /** The line being written right now. */
+  current: server.LiveLine | null;
   newcomers: Character[];
 };
 
@@ -114,7 +117,7 @@ export function useTurn(worldId: string) {
       const ctrl = new AbortController();
       abort.current = ctrl;
       setError(null);
-      setProgress({ action, status: "Отправляем…", text: "", newcomers: [] });
+      setProgress({ action, status: "Отправляем…", lines: [], current: null, newcomers: [] });
       try {
         const campaign = await server.streamTurn(
           worldId,
@@ -122,9 +125,20 @@ export function useTurn(worldId: string) {
           (e) =>
             setProgress((p) => {
               if (!p) return p;
-              if (e.kind === "status") return { ...p, status: e.text };
-              if (e.kind === "delta") return { ...p, text: p.text + e.text };
-              return { ...p, newcomers: [...p.newcomers, e.character] };
+              switch (e.kind) {
+                case "status":
+                  return { ...p, status: e.text };
+                case "npc":
+                  return { ...p, newcomers: [...p.newcomers, e.character] };
+                case "lineStart":
+                  return { ...p, status: "", current: { role: e.role, name: e.name, text: "" } };
+                case "delta":
+                  return p.current ? { ...p, current: { ...p.current, text: p.current.text + e.text } } : p;
+                case "line":
+                  return { ...p, current: null, lines: [...p.lines, e.line] };
+                case "lineSkip":
+                  return { ...p, current: null };
+              }
             }),
           ctrl.signal,
         );
