@@ -22,9 +22,12 @@ from app.game.engine import (
     create_cards,
     matching_lore,
     newcomer_requests,
+    recall,
     resolve,
     roll_encounter,
+    truth,
 )
+from app.game.memory import Recall
 from app.llm.adapter import LLMError
 
 log = logging.getLogger(__name__)
@@ -41,6 +44,7 @@ class AutoInput:
     limit: int  # lines to write in this run
     rounds: int  # director rounds played in this campaign so far
     last_spawn_round: int
+    memory: Recall | None = None  # the book of facts
 
 
 def npc_history_text(name: str, text: str) -> str:
@@ -72,11 +76,22 @@ async def run_auto(
         rounds += 1
         cast = [persona, *companions]
         lore = matching_lore(inp.world, history, "")
+        if inp.memory is not None and await inp.memory.due():
+            yield Event("status", {"text": "Летописец сверяет факты…"})
+            await inp.memory.remember()
         encounter = roll_encounter(rounds, last_spawn, rng)
 
         yield Event("status", {"text": "Режиссёр обдумывает сцену…"})
+        facts = await recall(inp.memory, history, companions)
         system, msgs = prompts.god_director_messages(
-            inp.world, cast, encountered, lore, history, encounter, s.god_lines_per_round
+            inp.world,
+            cast,
+            encountered,
+            lore,
+            history,
+            encounter,
+            s.god_lines_per_round,
+            truth(facts),
         )
         try:
             plan: Char = await llms("director").complete_json(system, msgs, max_tokens=900)
@@ -131,13 +146,20 @@ async def run_auto(
                 break
             if who is None:
                 role, name = "narrator", "Рассказчик"
+                facts = await recall(inp.memory, history, companions, f"{scene}\n{intent}")
                 system, msgs = prompts.god_narrator_messages(
-                    inp.world, cast, lore, history, scene, intent
+                    inp.world, cast, lore, history, scene, intent, truth(facts)
                 )
                 llm, max_tokens = llms("narrator"), 400
             else:
                 role, name = "npc", who["name"]
-                system, msgs = prompts.god_voice_messages(inp.world, who, history, scene, intent)
+                facts = await recall(
+                    inp.memory, history, companions, f"{scene}\n{intent}", knower=who["id"]
+                )
+                known = prompts.known_block([f.text for f in facts])
+                system, msgs = prompts.god_voice_messages(
+                    inp.world, who, history, scene, intent, known
+                )
                 llm, max_tokens = llms("npc_voice"), 300
             yield Event(
                 "line_start",
@@ -153,6 +175,8 @@ async def run_auto(
                 log.warning("empty god-mode line from %s", name)
                 continue
             meta: dict[str, Any] = {"intent": intent, "scene": scene, "round": rounds}
+            if facts:
+                meta["facts"] = [f.text for f in facts]
             if who is not None:
                 meta |= {"speaker": name, "characterId": who["id"]}
                 history.append(("npc", npc_history_text(name, text)))

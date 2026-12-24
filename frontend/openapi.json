@@ -697,7 +697,7 @@
           "worlds"
         ],
         "summary": "Edit Message",
-        "description": "Corrects a player's line in the chronicle.\n\nOnly the text changes: the answers written after it stay as they are, and the models\nsee the corrected line from the next turn on. To get a new answer to the last line,\nedit it and then call /regenerate, which reads the line from the chronicle.",
+        "description": "Corrects a player's line in the chronicle.\n\nOnly the text changes: the answers written after it stay as they are, and the models\nsee the corrected line from the next turn on; what the book of facts took from it is\ndropped and read again. To get a new answer to the last line,\nedit it and then call /regenerate, which reads the line from the chronicle.",
         "operationId": "edit_message",
         "parameters": [
           {
@@ -759,7 +759,7 @@
           "worlds"
         ],
         "summary": "Delete Message",
-        "description": "Deletes a player's line and everything written after it, the chronicle rolls back.\n\nWhat those messages brought into the playthrough goes with them: characters whose\ncards were made there, party joins and departures, the encounter counters.\nCard edits made by hand are kept, since they are not part of the chronicle.",
+        "description": "Deletes a player's line and everything written after it, the chronicle rolls back.\n\nWhat those messages brought into the playthrough goes with them: characters whose\ncards were made there, party joins and departures, the encounter counters, and the\nfacts read from them, while the facts those had replaced become true again.\nCard edits made by hand are kept, since they are not part of the chronicle.",
         "operationId": "delete_message",
         "parameters": [
           {
@@ -987,6 +987,261 @@
           }
         }
       }
+    },
+    "/api/worlds/{world_id}/campaign/facts": {
+      "get": {
+        "tags": [
+          "facts"
+        ],
+        "summary": "Get Facts",
+        "operationId": "get_facts",
+        "parameters": [
+          {
+            "name": "world_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "World Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactBook"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "facts"
+        ],
+        "summary": "Add Fact",
+        "description": "Writes a fact by hand. It is true from now on and stays when lines are deleted.",
+        "operationId": "add_fact",
+        "parameters": [
+          {
+            "name": "world_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "World Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FactIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactBook"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/worlds/{world_id}/campaign/facts/{fact_id}": {
+      "put": {
+        "tags": [
+          "facts"
+        ],
+        "summary": "Edit Fact",
+        "description": "Corrects a fact. One read from a line still goes away together with that line.",
+        "operationId": "edit_fact",
+        "parameters": [
+          {
+            "name": "world_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "World Id"
+            }
+          },
+          {
+            "name": "fact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Fact Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FactIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactBook"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "facts"
+        ],
+        "summary": "Delete Fact",
+        "description": "Strikes a fact out. What it had replaced becomes true again.",
+        "operationId": "delete_fact",
+        "parameters": [
+          {
+            "name": "world_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "World Id"
+            }
+          },
+          {
+            "name": "fact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Fact Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactBook"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/worlds/{world_id}/campaign/facts/read": {
+      "post": {
+        "tags": [
+          "facts"
+        ],
+        "summary": "Read Chronicle",
+        "description": "Reads the oldest unread lines into the book, one batch per call: for playthroughs\nthat began before the book existed, and for lines whose reading failed.",
+        "operationId": "read_chronicle",
+        "parameters": [
+          {
+            "name": "world_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "World Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactBook"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1044,6 +1299,17 @@
             },
             "type": "array",
             "title": "Encountered"
+          },
+          "memoryError": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memoryerror"
           }
         },
         "type": "object",
@@ -1150,6 +1416,247 @@
           "models"
         ],
         "title": "ConnectionCheck"
+      },
+      "FactBook": {
+        "properties": {
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/FactOut"
+            },
+            "type": "array",
+            "title": "Facts"
+          },
+          "characters": {
+            "items": {
+              "$ref": "#/components/schemas/FactCharacter"
+            },
+            "type": "array",
+            "title": "Characters"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Names"
+          },
+          "pending": {
+            "type": "integer",
+            "title": "Pending"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "facts",
+          "characters",
+          "names",
+          "pending"
+        ],
+        "title": "FactBook"
+      },
+      "FactCharacter": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "FactCharacter"
+      },
+      "FactIn": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "status",
+              "location",
+              "possession",
+              "relation",
+              "promise",
+              "event"
+            ],
+            "title": "Kind",
+            "default": "event"
+          },
+          "subject": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Subject"
+          },
+          "object": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Object",
+            "default": ""
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "alive",
+                  "dead"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Text"
+          },
+          "pinned": {
+            "type": "boolean",
+            "title": "Pinned",
+            "default": false
+          },
+          "knownBy": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Knownby"
+          }
+        },
+        "type": "object",
+        "required": [
+          "subject",
+          "text"
+        ],
+        "title": "FactIn"
+      },
+      "FactOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "status",
+              "location",
+              "possession",
+              "relation",
+              "promise",
+              "event"
+            ],
+            "title": "Kind"
+          },
+          "subject": {
+            "type": "string",
+            "title": "Subject"
+          },
+          "object": {
+            "type": "string",
+            "title": "Object",
+            "default": ""
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "alive",
+                  "dead"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "pinned": {
+            "type": "boolean",
+            "title": "Pinned"
+          },
+          "manual": {
+            "type": "boolean",
+            "title": "Manual"
+          },
+          "knownBy": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Knownby"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "supersededBy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersededby"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "subject",
+          "text",
+          "pinned",
+          "manual",
+          "knownBy"
+        ],
+        "title": "FactOut"
       },
       "GenerateCharacterRequest": {
         "properties": {
@@ -1574,7 +2081,8 @@
                 "director",
                 "narrator",
                 "npc_voice",
-                "npc_cards"
+                "npc_cards",
+                "fact_keeper"
               ]
             },
             "type": "object",
@@ -1606,7 +2114,8 @@
                 "director",
                 "narrator",
                 "npc_voice",
-                "npc_cards"
+                "npc_cards",
+                "fact_keeper"
               ]
             },
             "type": "object",

@@ -830,3 +830,42 @@ button.ghost.danger-ghost:hover:not(:disabled) { color: var(--c-error); border-c
 }
 .msg.npc .remark { font-style: italic; color: var(--c-vellum-dim); }
 .msg.player { margin-bottom: 0.8em; }
+
+/* ---------- The book of facts ---------- */
+.facts-pending { margin: 18px 0; padding: 18px 24px; }
+.facts-pending p { margin: 0 0 10px; }
+.facts-tools { margin: 18px 0 8px; }
+.facts-tools input[type="search"] { flex: 0 1 280px; }
+.check-line { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+.check-line input { width: auto; margin: 0; accent-color: var(--c-gold); }
+.fact-group h2 { font-size: 1.3rem; margin: 1.1em 0 0.3em; }
+.facts { list-style: none; margin: 0; padding: 0; }
+.fact {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+  padding: 10px 0 10px 14px;
+  border-left: 2px solid var(--c-mortar);
+  border-bottom: 1px solid var(--border);
+}
+.fact:hover { border-left-color: var(--c-gold); }
+.fact-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fact-body p { margin: 0; line-height: 1.45; }
+.fact-body small { display: block; color: var(--muted); font-size: 0.9rem; line-height: 1.4; }
+.fact .pin { color: var(--c-gold); }
+.fact.old .fact-body p { color: var(--c-ash); text-decoration: line-through; }
+.fact-actions { display: flex; flex-wrap: wrap; gap: 0 12px; white-space: nowrap; }
+.fact-actions .link { padding-inline: 0; }
+.fact-actions .danger-link { color: var(--c-error); }
+.fact-new { margin: 12px 0; }
+.fact-form { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.fact-form textarea, .fact-form input:not([type="checkbox"]), .fact-form select { width: 100%; box-sizing: border-box; }
+.fact-form .fact-state { max-width: 260px; }
+.fact-knowers { display: flex; flex-wrap: wrap; gap: 6px 18px; border: 1px solid var(--border); padding: 8px 14px 12px; margin: 0; }
+.fact-knowers legend { font-size: 1rem; }
+.facts-used { margin: 6px 0; }
+.facts-used ul { margin: 4px 0; padding-left: 20px; }
+.memory-note { font-style: italic; color: var(--c-vellum-dim); margin: 10px 0 0; }
+@media (max-width: 640px) {
+  .fact { flex-direction: column; gap: 4px; }
+}

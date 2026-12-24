@@ -2,7 +2,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.routing import APIRoute
 
-from app.api import auth, health, llm_settings, worlds
+from app.api import auth, facts, health, llm_settings, worlds
 from app.config import get_settings
 
 
@@ -34,6 +34,7 @@ def create_app() -> FastAPI:
     api.include_router(auth.router)
     api.include_router(llm_settings.router)
     api.include_router(worlds.router)
+    api.include_router(facts.router)
     app.include_router(api)
     return app
 

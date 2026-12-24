@@ -37,6 +37,13 @@ class Settings(BaseSettings):
     npc_scan: bool = True
     # God mode: the director plans a short exchange of lines at a time.
     god_lines_per_round: int = 4
+    # The book of facts: after each answer one more call reads new facts out of it.
+    facts: bool = True
+    facts_batch_lines: int = 16  # lines read in one call
+    facts_every_lines: int = 6  # god mode: read after this many new lines
+    facts_in_prompt: int = 40  # facts the director and the narrator see
+    facts_in_voice_prompt: int = 20  # facts a character sees, out of those it knows
+    facts_in_keeper_prompt: int = 60  # known facts the keeper compares the new lines with
     history_messages: int = 30  # recent messages the LLM roles see
     llm_timeout_seconds: float = 120.0
     # Local models load and read long prompts slowly; this is the wait for a single answer.

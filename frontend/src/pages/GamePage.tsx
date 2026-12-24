@@ -68,7 +68,8 @@ function NpcLine({ message }: { message: Message }) {
 /** What the director wanted from a line; on the first line of an answer, its whole plan. */
 function LineNotes({ meta }: { meta: Backstage }) {
   const d = meta.director;
-  if (!meta.intent && !meta.scene && !d) return null;
+  const facts = meta.facts ?? [];
+  if (!meta.intent && !meta.scene && !d && facts.length === 0) return null;
   return (
     <details className="backstage">
       <summary>За кулисами</summary>
@@ -81,6 +82,12 @@ function LineNotes({ meta }: { meta: Backstage }) {
         </p>
       )}
       {meta.intent && <p><em>Замысел:</em> {meta.intent}</p>}
+      {facts.length > 0 && (
+        <details className="facts-used">
+          <summary>Факты перед глазами: {facts.length}</summary>
+          <ul>{facts.map((f, i) => <li key={i}>{f}</li>)}</ul>
+        </details>
+      )}
       {meta.encounterRolled !== undefined && (
         <p><em>Бросок встречи:</em> {meta.encounterRolled ? "выпала встреча" : "без встречи"}</p>
       )}
@@ -537,6 +544,9 @@ export function GamePage() {
         </div>
         <span className="spacer" />
         <div className="game-actions">
+        <Link to={`/worlds/${worldId}/facts`} className="btn ghost" title="Что в этом мире истинно и кто об этом знает">
+          Книга фактов
+        </Link>
         <Link to={`/worlds/${worldId}/edit`} className="btn ghost" title="Персона, мир, лорбук и спутники; история сохранится">
           Править мир
         </Link>
@@ -652,6 +662,12 @@ export function GamePage() {
           )}
           {turn.error && (
             <p className="error" role="alert">Рассказчик молчит: {turn.error}</p>
+          )}
+          {campaign.data.memoryError && !busy && (
+            <p className="memory-note" role="status">
+              Ответ сохранён, но факты из него ещё не записаны ({campaign.data.memoryError}). Летописец попробует снова
+              на следующем ходу; можно и вручную, в <Link to={`/worlds/${worldId}/facts`}>книге фактов</Link>.
+            </p>
           )}
           {auto.error && (
             <p className="error" role="alert">Сцена прервалась: {auto.error}</p>

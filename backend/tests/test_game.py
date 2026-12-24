@@ -28,6 +28,12 @@ class FakeLLM:
     async def complete_json(
         self, system: str, messages: list[ChatMessage], **_: Any
     ) -> dict[str, Any]:
+        if self.role == "fact_keeper":  # see test_facts.py
+            self.box["keeper_calls"].append(messages[-1].content)
+            answer = self.box["keeper"]
+            if isinstance(answer, Exception):
+                raise answer
+            return dict(answer)
         self.calls.append((self.role, messages[-1].content))
         if self.role == "director" and self.box.get("plan"):
             return dict(self.box["plan"])
@@ -64,7 +70,12 @@ class FakeLLM:
 
 @pytest.fixture
 def fake_llm(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    box: dict[str, Any] = {"calls": [], "spawn": False}
+    box: dict[str, Any] = {
+        "calls": [],
+        "spawn": False,
+        "keeper": {"facts": []},
+        "keeper_calls": [],
+    }
 
     def llm_for(us: UserSettings, role: str) -> FakeLLM:
         return FakeLLM(role, box["calls"], box)

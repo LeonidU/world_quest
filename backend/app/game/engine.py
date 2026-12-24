@@ -15,6 +15,7 @@ from typing import Any
 
 from app.config import get_settings
 from app.game import prompts
+from app.game.memory import PERSONA_ID, Recall, Recalled
 from app.llm.adapter import LLM, LLMError
 from app.schemas_game import RoleKey
 
@@ -47,6 +48,7 @@ class TurnInput:
     action: str
     turn: int  # number of this player turn, from 1
     last_spawn_turn: int
+    memory: Recall | None = None  # the book of facts
 
 
 @dataclass
@@ -63,6 +65,25 @@ def matching_lore(world: Char, history: list[tuple[str, str]], action: str) -> l
         for e in world.get("lorebook", [])
         if any(k.strip() and k.strip().casefold() in haystack for k in e.get("keys", []))
     ]
+
+
+async def recall(
+    memory: Recall | None,
+    history: list[tuple[str, str]],
+    cast: list[Char],
+    extra: str = "",
+    knower: str | None = None,
+) -> list[Recalled]:
+    """Facts about whoever is in the scene and whatever the last lines mention."""
+    if memory is None:
+        return []
+    words = "\n".join([*(t for _, t in history[-4:]), extra])
+    return await memory.recall(words, [PERSONA_ID, *(c["id"] for c in cast)], knower)
+
+
+def truth(facts: list[Recalled], *, player_reads: bool = False) -> str:
+    rows = [(f.text, f.knowers, f.hero_knows) for f in facts]
+    return prompts.truth_block(rows, player_reads=player_reads)
 
 
 def roll_encounter(turn: int, last_spawn_turn: int, rng: random.Random) -> bool:
@@ -257,6 +278,7 @@ async def run_turn(
 
     # 1. Director stages the answer: who speaks, in which order, and narration between.
     yield Event("status", {"text": "Режиссёр обдумывает сцену…"})
+    facts = await recall(inp.memory, inp.history, inp.companions, inp.action)
     system, msgs = prompts.director_messages(
         inp.world,
         inp.companions,
@@ -266,6 +288,7 @@ async def run_turn(
         inp.action,
         encounter,
         s.turn_lines,
+        truth(facts),
     )
     plan: Char
     try:
@@ -322,8 +345,10 @@ async def run_turn(
     out: list[Char] = []
     narrated = False
     for who, intent in lines:
+        about = f"{scene}\n{intent}"
         if who is None:
             role, name = "narrator", "Рассказчик"
+            facts = await recall(inp.memory, history, present, about)
             system, msgs = prompts.narrator_messages(
                 inp.world,
                 inp.companions,
@@ -334,12 +359,17 @@ async def run_turn(
                 scene,
                 intent,
                 "" if narrated else hook,
+                truth(facts, player_reads=True),
             )
             llm, max_tokens = llms("narrator"), 700
             narrated = True
         else:
             role, name = "npc", who["name"]
-            system, msgs = prompts.voice_messages(inp.world, who, present, history, scene, intent)
+            facts = await recall(inp.memory, history, present, about, knower=who["id"])
+            known = prompts.known_block([f.text for f in facts])
+            system, msgs = prompts.voice_messages(
+                inp.world, who, present, history, scene, intent, known
+            )
             llm, max_tokens = llms("npc_voice"), 300
         yield Event("line_start", {"role": role, "name": name, "characterId": who and who["id"]})
         chunks: list[str] = []
@@ -361,6 +391,8 @@ async def run_turn(
             yield Event("line_skip", {"name": name})
             continue
         meta: Char = {"intent": intent, "scene": scene}
+        if facts:
+            meta["facts"] = [f.text for f in facts]
         if who is not None:
             meta |= {"speaker": name, "characterId": who["id"]}
             if who["id"] in newcomer_ids:

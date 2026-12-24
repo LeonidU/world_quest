@@ -69,6 +69,8 @@ class CampaignOut(CamelModel):
     messages: list[MessageOut]
     companions: list[Character]
     encountered: list[Character]
+    # Why the facts of the last lines are not in the book yet; null when all is well.
+    memory_error: str | None = None
 
 
 class TurnRequest(CamelModel):
@@ -101,11 +103,61 @@ class GenerateCharacterRequest(CamelModel):
     existing_names: list[str] = Field(default_factory=list, max_length=100)
 
 
+# ---------- The book of facts ----------
+
+FactKind = Literal["status", "location", "possession", "relation", "promise", "event"]
+
+
+class FactOut(CamelModel):
+    id: uuid.UUID
+    kind: FactKind
+    subject: str
+    object: str = ""
+    # status only: whether the subject is alive.
+    state: Literal["alive", "dead"] | None = None
+    text: str
+    pinned: bool
+    manual: bool  # written by the player, not read from a line
+    known_by: list[uuid.UUID]  # ids of characters from FactBook.characters
+    source: str | None = None  # the beginning of the line it was read from
+    superseded_by: uuid.UUID | None = None
+
+
+class FactCharacter(CamelModel):
+    id: uuid.UUID
+    name: str
+
+
+class FactBook(CamelModel):
+    facts: list[FactOut]  # in the order they became true, replaced ones included
+    characters: list[FactCharacter]
+    names: list[str]  # every known character, place and item
+    pending: int  # lines of the chronicle not read yet
+    error: str | None = None
+    enabled: bool = True
+
+
+class FactIn(CamelModel):
+    kind: FactKind = "event"
+    subject: str = Field(min_length=1, max_length=200)
+    object: str = Field(default="", max_length=200)
+    state: Literal["alive", "dead"] | None = None
+    text: str = Field(min_length=1, max_length=500)
+    pinned: bool = False
+    known_by: list[uuid.UUID] = Field(default_factory=list, max_length=200)
+
+
 # ---------- Settings ----------
 
 ProviderKind = Literal["openai-compatible", "anthropic", "ollama", "llamacpp"]
-RoleKey = Literal["director", "narrator", "npc_voice", "npc_cards"]
-ROLE_KEYS: tuple[RoleKey, ...] = ("director", "narrator", "npc_voice", "npc_cards")
+RoleKey = Literal["director", "narrator", "npc_voice", "npc_cards", "fact_keeper"]
+ROLE_KEYS: tuple[RoleKey, ...] = (
+    "director",
+    "narrator",
+    "npc_voice",
+    "npc_cards",
+    "fact_keeper",
+)
 
 
 class ProviderOut(CamelModel):

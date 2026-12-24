@@ -7,6 +7,8 @@ import type {
   Campaign,
   Character,
   ConnectionCheck,
+  FactBook,
+  FactInput,
   Message,
   ProviderInput,
   ProviderKind,
@@ -82,6 +84,31 @@ export const deleteMessage = (worldId: string, messageId: string) =>
       params: { path: { world_id: worldId, message_id: messageId } },
     }),
   );
+
+/* ---------- The book of facts ---------- */
+
+const factPath = (worldId: string, factId: string) => ({
+  params: { path: { world_id: worldId, fact_id: factId } },
+});
+
+export const getFacts = (worldId: string) =>
+  unwrap<FactBook>(api.GET("/api/worlds/{world_id}/campaign/facts", worldPath(worldId)));
+
+/** Writes a new fact by hand (id = null) or corrects one. */
+export const saveFact = (worldId: string, id: string | null, body: FactInput) =>
+  unwrap<FactBook>(
+    id === null
+      ? api.POST("/api/worlds/{world_id}/campaign/facts", { ...worldPath(worldId), body })
+      : api.PUT("/api/worlds/{world_id}/campaign/facts/{fact_id}", { ...factPath(worldId, id), body }),
+  );
+
+/** Strikes a fact out; what it had replaced becomes true again. */
+export const deleteFact = (worldId: string, id: string) =>
+  unwrap<FactBook>(api.DELETE("/api/worlds/{world_id}/campaign/facts/{fact_id}", factPath(worldId, id)));
+
+/** Reads the next batch of old lines into the book. */
+export const readChronicle = (worldId: string) =>
+  unwrap<FactBook>(api.POST("/api/worlds/{world_id}/campaign/facts/read", worldPath(worldId)));
 
 /** A line of an answer as it is written: the narrator's description or a character's speech. */
 export type LiveLine = { role: "npc" | "narrator"; name: string; text: string };

@@ -59,6 +59,8 @@ class Campaign(UUIDPk, Timestamped, Base):
         ForeignKey("worlds.id", ondelete="CASCADE"), unique=True
     )
     state: Mapped[JSON] = mapped_column(JSONB, default=dict)
+    # Why the last lines could not be read into the book of facts; they are read again later.
+    memory_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class Message(UUIDPk, Base):
@@ -72,6 +74,73 @@ class Message(UUIDPk, Base):
     text: Mapped[str] = mapped_column(Text)
     # Behind the scenes: director's plan, NPC lines, encounter roll. Shown in the UI for debugging.
     meta: Mapped[JSON | None] = mapped_column(JSONB, nullable=True)
+    # Whether the facts of this line are already in the book of facts.
+    remembered: Mapped[bool] = mapped_column(default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+# ---------- The book of facts: what is true in this playthrough ----------
+
+
+class Entity(UUIDPk, Base):
+    """Someone or something that facts are about: a character, a place, an item."""
+
+    __tablename__ = "entities"
+
+    campaign_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(16))  # character | place | item | other
+    name: Mapped[str] = mapped_column(String(200))
+    # [{text, seq}]: other names, and the line that taught them (null: not from a line).
+    aliases: Mapped[list[JSON]] = mapped_column(JSONB, default=list)
+    # The character card this is about ("persona" for the hero).
+    character_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class Fact(UUIDPk, Base):
+    """One statement that is, or was, true in the story."""
+
+    __tablename__ = "facts"
+
+    campaign_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="CASCADE"), index=True
+    )
+    num: Mapped[int] = mapped_column(Integer)  # order of writing; how the models refer to it
+    # status | location | possession | relation | promise | event
+    kind: Mapped[str] = mapped_column(String(16))
+    subject_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("entities.id", ondelete="CASCADE"), index=True
+    )
+    object_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("entities.id", ondelete="SET NULL"), nullable=True
+    )
+    value: Mapped[str | None] = mapped_column(String(16), nullable=True)  # alive | dead (status)
+    text: Mapped[str] = mapped_column(Text)
+    # The line it was read from; null for facts written by hand.
+    source_message_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("messages.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    seq: Mapped[int] = mapped_column(Integer)  # seq of that line: when it became true
+    # The fact that replaced this one. If that fact goes, this one is true again.
+    superseded_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("facts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    pinned: Mapped[bool] = mapped_column(default=False, server_default="false")
+
+
+class FactKnower(Base):
+    """A character who knows a fact."""
+
+    __tablename__ = "fact_knowers"
+
+    fact_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("facts.id", ondelete="CASCADE"), primary_key=True
+    )
+    entity_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("entities.id", ondelete="CASCADE"), primary_key=True
+    )
+    # When the character learned it; null if set by hand.
+    seq: Mapped[int | None] = mapped_column(Integer, nullable=True)

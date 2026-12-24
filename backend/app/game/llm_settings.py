@@ -23,6 +23,7 @@ DEFAULT_TEMPERATURE: dict[RoleKey, float] = {
     "narrator": 0.9,
     "npc_voice": 0.9,
     "npc_cards": 1.0,
+    "fact_keeper": 0.2,
 }
 
 ROLE_TITLES: dict[RoleKey, str] = {
@@ -30,6 +31,7 @@ ROLE_TITLES: dict[RoleKey, str] = {
     "narrator": "Рассказчик",
     "npc_voice": "Голос NPC",
     "npc_cards": "Генератор карточек NPC",
+    "fact_keeper": "Летописец фактов",
 }
 
 
