@@ -1,4 +1,4 @@
-"""Prompts for the four LLM roles. Plain f-strings for the draft; templates in the DB later."""
+"""Prompts for the LLM roles. Plain f-strings for the draft; templates in the DB later."""
 
 import json
 from typing import Any
@@ -80,6 +80,45 @@ def lore_block(entries: list[Char]) -> str:
     return "# Сведения из лорбука\n" + "\n".join(f"- {e['content']}" for e in entries)
 
 
+def truth_block(facts: list[tuple[str, list[str], bool]], *, player_reads: bool = False) -> str:
+    """The book of facts for the director and the narrator: (text, who knows, hero knows)."""
+    if not facts:
+        return ""
+    lines = [
+        "# Книга фактов",
+        "Это истина мира на сейчас. Не противоречь ей: мёртвые мертвы, каждый там, где указано, "
+        "вещи у тех, у кого указано, обещания и события были такими. Менять положение дел можно "
+        "только событием в самой сцене. Если недавние события ниже что-то уже изменили, верь им.",
+    ]
+    if player_reads:
+        lines.append(
+            "Факты с пометкой [тайна] герою неизвестны: учитывай их, но прямо не раскрывай."
+        )
+    else:
+        lines.append(
+            "В скобках указано, кто знает факт. Не давай персонажу говорить о том, чего он не знает."
+        )
+    for text, knowers, hero_knows in facts:
+        if player_reads:
+            lines.append(f"- {text}" + ("" if hero_knows else " [тайна]"))
+        else:
+            lines.append(f"- {text} (знают: {', '.join(knowers) or 'никто'})")
+    return "\n".join(lines)
+
+
+def known_block(facts: list[str]) -> str:
+    """The part of the book that one character knows."""
+    if not facts:
+        return ""
+    return (
+        "# Что ты знаешь наверняка\n"
+        "Это правда, и она тебе известна: не путайся в ней и не противоречь ей (солгать можно "
+        "только намеренно, если это в твоём характере и интересах). Чего нет ни здесь, ни в "
+        "твоей карточке, ни в недавних событиях, ты можешь не знать, и это нормально.\n"
+        + "\n".join(f"- {t}" for t in facts)
+    )
+
+
 def transcript(history: list[tuple[str, str]], persona_name: str, limit: int = 12) -> str:
     # An NPC line (god mode) already starts with the speaker's name.
     who = {"narrator": "Рассказчик", "player": persona_name, "system": "Событие"}
@@ -137,6 +176,7 @@ def director_messages(
     action: str,
     encounter: bool,
     max_lines: int,
+    truth: str = "",
 ) -> tuple[str, list[ChatMessage]]:
     persona_name = world.get("persona", {}).get("name", "Герой")
     if encounter:
@@ -162,6 +202,7 @@ def director_messages(
             world_block(world),
             cast_block(companions, encountered),
             lore_block(lore),
+            truth,
             "# Недавние события\n" + transcript(history, persona_name),
             f"# Действие игрока ({persona_name})\n{action}",
             f"# Появление персонажей\n{spawn}",
@@ -259,6 +300,7 @@ def voice_messages(
     history: list[tuple[str, str]],
     scene: str,
     intent: str,
+    known: str = "",
 ) -> tuple[str, list[ChatMessage]]:
     """One line of one character, written by its own call from its own card. The history
     already holds the player's action and the lines said before it in this answer."""
@@ -283,6 +325,7 @@ def voice_messages(
     user = "\n\n".join(
         x
         for x in (
+            known,
             "# Недавние события\n" + transcript(history, persona_name, limit=12),
             "# Рядом с тобой\n" + ", ".join([persona_name, *others]),
             f"# Сцена\n{scene or 'продолжается'}",
@@ -307,6 +350,7 @@ def narrator_messages(
     scene: str,
     intent: str,
     hook: str = "",
+    truth: str = "",
 ) -> tuple[str, list[ChatMessage]]:
     """One description of the world in a player's turn. The history holds the player's
     action and the lines already said in this answer."""
@@ -327,6 +371,7 @@ def narrator_messages(
             world_block(world),
             cast_block(companions, encountered),
             lore_block(lore),
+            truth,
         )
         if x
     )
@@ -383,6 +428,7 @@ def god_director_messages(
     history: list[tuple[str, str]],
     encounter: bool,
     max_lines: int,
+    truth: str = "",
 ) -> tuple[str, list[ChatMessage]]:
     persona_name = world.get("persona", {}).get("name", "Герой")
     if encounter:
@@ -407,6 +453,7 @@ def god_director_messages(
             _world_only(world),
             "\n".join(lines),
             lore_block(lore),
+            truth,
             "# Недавние события\n" + transcript(history, persona_name, limit=20),
             f"Последним говорил: {last}. Начни с другого персонажа." if last else "",
             f"# Появление персонажей\n{spawn}",
@@ -426,6 +473,7 @@ def god_voice_messages(
     history: list[tuple[str, str]],
     scene: str,
     intent: str,
+    known: str = "",
 ) -> tuple[str, list[ChatMessage]]:
     persona_name = world.get("persona", {}).get("name", "Герой")
     system = (
@@ -442,12 +490,15 @@ def god_voice_messages(
         f"# Карточка персонажа\n{character_line(character)}\n\n{_world_only(world)}"
     )
     user = "\n\n".join(
-        (
+        x
+        for x in (
+            known,
             "# Недавние события\n" + transcript(history, persona_name, limit=12),
             f"# Сцена\n{scene or 'продолжается'}",
             f"# Что ты хочешь сказать или сделать\n{intent or 'отреагируй по характеру'}",
             "Ответь репликой персонажа.",
         )
+        if x
     )
     return system, [ChatMessage("user", user)]
 
@@ -459,6 +510,7 @@ def god_narrator_messages(
     history: list[tuple[str, str]],
     scene: str,
     intent: str,
+    truth: str = "",
 ) -> tuple[str, list[ChatMessage]]:
     persona_name = world.get("persona", {}).get("name", "Герой")
     system = "\n\n".join(
@@ -473,6 +525,7 @@ def god_narrator_messages(
             _world_only(world),
             "# Действующие лица\n" + "\n".join(f"- {character_line(c)}" for c in cast),
             lore_block(lore),
+            truth,
         )
         if x
     )
@@ -499,6 +552,101 @@ def persona_character(world: Char) -> Char:
         "personality": "",
         "origin": "initial",
     }
+
+
+# ---------- Fact keeper ----------
+# After an answer: which facts did the new lines establish, and which did they cancel?
+
+FACT_KEEPER_SYSTEM = """Ты летописец фактов интерактивной истории. Ты не пишешь историю, а ведёшь \
+книгу фактов: что в этом мире истинно на сейчас. По ней другие модели следят, чтобы мир не \
+противоречил сам себе. Тебе дают известные имена, уже записанные факты с номерами и новые \
+строки летописи с номерами. Выпиши только то новое, что эти строки установили.
+
+Что записывать (kind):
+- status: состояние персонажа или вещи (жив, мёртв, ранен, в плену, сломано, заперто). Если \
+факт о том, жив персонаж или мёртв, поставь state "alive" или "dead", иначе null;
+- location: где subject находится сейчас; object это место. Записывай, когда кто-то пришёл, \
+ушёл или вещь перенесли. На каждого отдельный факт: если пришли двое, это два факта;
+- possession: у кого вещь; subject это вещь, object это владелец;
+- relation: кто кому кем приходится, кто как к кому относится;
+- promise: обещание, договор, долг, угроза, назначенная встреча;
+- event: важное событие или сведение о мире, о котором потом будет ошибкой забыть.
+
+Правила:
+- Один факт это одна короткая фраза в text, понятная без контекста: с именами, без «он», «там», \
+«сейчас». Пиши на языке истории.
+- Не записывай погоду, жесты, интонации, настроение на минуту, пересказ разговора и то, что уже \
+записано. Если нового нет, верни пустой список. Обычно в ответе 0-6 фактов.
+- Истину устанавливает рассказчик. Действие героя это попытка: удалась ли она, видно из строк \
+рассказчика. Слова персонажа о мире и о себе считай правдой, если ничто не указывает на ложь, \
+слух или догадку; иначе пиши «Имя утверждает, что…» с kind event. Пометка «замысел» помогает \
+понять, лжёт ли персонаж; сама по себе она не факт.
+- Называй всех и всё ровно так, как в списке известных имён, в именительном падеже. Новое имя \
+заводи только для того, чего в списке нет. Если известного персонажа в тексте назвали \
+по-новому, добавь это имя ему в aliases.
+- Если новый факт отменяет записанный (вещь сменила владельца, обещание исполнено, рана \
+зажила), укажи номер старого в replaces.
+- known_by: имена персонажей, которые теперь это знают, то есть видели или слышали. Если \
+знают все присутствующие, напиши ["все"]. Сказанное шёпотом или сделанное тайком знают не все.
+- learned: если кто-то в новых строках узнал уже записанный факт, укажи номер и кто узнал.
+{narration}
+
+Ответь строго одним объектом JSON:
+{"entities": [{"name": "новое или известное имя", "kind": "character | place | item | other", \
+"aliases": ["другие имена"]}],
+ "facts": [{"line": 1, "kind": "location", "subject": "имя", "object": "имя или null", \
+"state": null, "text": "факт одной фразой", "replaces": [], "known_by": ["все"]}],
+ "learned": [{"fact": 7, "who": ["имя"], "line": 1}]}"""
+
+ENTITY_KIND_LABELS = {
+    "character": "персонаж",
+    "place": "место",
+    "item": "предмет",
+    "other": "прочее",
+}
+
+
+def fact_keeper_messages(
+    world: Char,
+    cards: list[Char],
+    entities: list[tuple[str, str, list[str]]],
+    known: list[tuple[int, str, list[str]]],
+    lines: list[tuple[str, str, str, str]],
+    present: list[str],
+) -> tuple[str, list[ChatMessage]]:
+    """entities: (name, kind, aliases); known: (number, text, who knows);
+    lines: (role, speaker, text, the director's intent)."""
+    persona_name = world.get("persona", {}).get("name") or "Герой"
+    narration = (
+        f"- Главный герой: {persona_name}."
+        if world.get("godMode")
+        else f"- Героя зовут {persona_name}; «ты» в строках рассказчика это он."
+    )
+    roles = {c.get("name"): c.get("role") for c in cards}
+    names = []
+    for name, kind, aliases in entities:
+        note = ENTITY_KIND_LABELS.get(kind, kind)
+        if roles.get(name):
+            note += f", {roles[name]}"
+        if aliases:
+            note += "; ещё его называют: " + ", ".join(aliases)
+        names.append(f"- {name} ({note})")
+    facts = [f"[{n}] {t} (знают: {', '.join(who) or 'никто'})" for n, t, who in known]
+    who = {"narrator": "Рассказчик", "player": f"{persona_name} (герой)", "system": "Событие"}
+    chronicle = []
+    for i, (role, speaker, text, intent) in enumerate(lines, 1):
+        hint = f" (замысел: {intent})" if role == "npc" and intent else ""
+        chronicle.append(f"{i}. {speaker or who.get(role, role)}{hint}: {text}")
+    user = "\n\n".join(
+        (
+            "# Известные имена\n" + ("\n".join(names) or "- пока никого"),
+            "# Уже записано\n" + ("\n".join(facts) or "(пока ничего)"),
+            "# Присутствуют\n" + (", ".join(present) or persona_name),
+            "# Новые строки летописи\n" + "\n\n".join(chronicle),
+            "Верни только JSON.",
+        )
+    )
+    return FACT_KEEPER_SYSTEM.replace("{narration}", narration), [ChatMessage("user", user)]
 
 
 def dump(value: Any) -> str:

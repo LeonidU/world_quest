@@ -73,6 +73,8 @@ export type Backstage = {
   characterId?: string;
   intent?: string;
   scene?: string;
+  /** What the book of facts told the model that wrote this line. */
+  facts?: string[];
   /** God mode: a "will of the gods" note. */
   god?: boolean;
 };
@@ -94,6 +96,48 @@ export type Campaign = {
   companions: Character[];
   /** Everyone else the persona has met along the way. */
   encountered: Character[];
+  /** Why the facts of the last lines are not in the book yet; they will be read again. */
+  memoryError?: string | null;
+};
+
+export const FACT_KINDS = ["status", "location", "possession", "relation", "promise", "event"] as const;
+export type FactKind = (typeof FACT_KINDS)[number];
+
+/** What the player writes about a fact. */
+export type FactInput = {
+  kind: FactKind;
+  /** Who or what the fact is about, by name; an unknown name is added to the book. */
+  subject: string;
+  object: string;
+  /** Status only: whether the subject is alive. */
+  state: "alive" | "dead" | null;
+  text: string;
+  /** A pinned fact is never replaced by what the model reads. */
+  pinned: boolean;
+  /** Ids of the characters who know it (FactBook.characters). */
+  knownBy: string[];
+};
+
+export type Fact = FactInput & {
+  id: string;
+  /** Written by the player, not read from the chronicle. */
+  manual: boolean;
+  /** The beginning of the line it was read from. */
+  source: string | null;
+  /** The later fact that replaced this one; null while it is true. */
+  supersededBy: string | null;
+};
+
+/** What is true in a playthrough, and who knows it. */
+export type FactBook = {
+  facts: Fact[];
+  characters: { id: string; name: string }[];
+  /** Every known character, place and item. */
+  names: string[];
+  /** Lines of the chronicle not read into the book yet. */
+  pending: number;
+  error: string | null;
+  enabled: boolean;
 };
 
 export type ProviderKind = "openai-compatible" | "anthropic" | "ollama" | "llamacpp";
@@ -114,7 +158,7 @@ export type ProviderInput = Omit<Provider, "apiKeyHint"> & { apiKey?: string };
 /** baseUrl is the address as the server will use it (a pasted /chat/completions is cut off). */
 export type ConnectionCheck = { ok: boolean; message: string; models: string[]; baseUrl?: string };
 
-export const ROLE_KEYS = ["director", "narrator", "npc_voice", "npc_cards"] as const;
+export const ROLE_KEYS = ["director", "narrator", "npc_voice", "npc_cards", "fact_keeper"] as const;
 export type RoleKey = (typeof ROLE_KEYS)[number];
 
 export type RoleBinding = {

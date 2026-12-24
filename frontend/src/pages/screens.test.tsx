@@ -38,7 +38,7 @@ const WORLD = {
 };
 
 type Json = Record<string, unknown>;
-let db: { worlds: Json[]; campaign: Json; settings: Json; lastSettingsBody: string; lastAutoBody?: string };
+let db: { worlds: Json[]; campaign: Json; book: Json; settings: Json; lastSettingsBody: string; lastAutoBody?: string };
 
 function freshDb() {
   return {
@@ -49,10 +49,27 @@ function freshDb() {
       companions: structuredClone(WORLD.companions),
       encountered: [],
     } as Json,
+    book: {
+      facts: [
+        {
+          id: "f1", kind: "location", subject: "Ильза", object: "сад", state: null, text: "Ильза в саду", pinned: false,
+          knownBy: ["e1", "e2"], manual: false, source: "Ильза выходит в сад.", supersededBy: "f2",
+        },
+        {
+          id: "f2", kind: "location", subject: "Ильза", object: "крипта", state: null, text: "Ильза в крипте", pinned: false,
+          knownBy: ["e2"], manual: false, source: "Ильза спускается.", supersededBy: null,
+        },
+      ],
+      characters: [{ id: "e1", name: "Мартин" }, { id: "e2", name: "Ильза" }],
+      names: ["Ильза", "Мартин", "крипта", "сад"],
+      pending: 0,
+      error: null,
+      enabled: true,
+    } as Json,
     settings: {
       providers: [],
       roles: Object.fromEntries(
-        ["director", "narrator", "npc_voice", "npc_cards"].map((k) => [k, { providerId: null, model: "", temperature: 0.8 }]),
+        ["director", "narrator", "npc_voice", "npc_cards", "fact_keeper"].map((k) => [k, { providerId: null, model: "", temperature: 0.8 }]),
       ),
     } as Json,
     lastSettingsBody: "",
@@ -181,6 +198,27 @@ async function fakeServer(input: RequestInfo | URL, init?: RequestInit): Promise
     campaign.companions = swap(campaign.companions);
     campaign.encountered = swap(campaign.encountered);
     return json(db.campaign);
+  }
+  const facts = "/api/worlds/w1/campaign/facts";
+  if (key === `GET ${facts}`) return json(db.book);
+  if (key === `POST ${facts}`) {
+    const added = { ...JSON.parse(body!), id: "f3", manual: true, source: null, supersededBy: null };
+    db.book = { ...db.book, facts: [...(db.book.facts as Json[]), added] };
+    return json(db.book, 201);
+  }
+  if (key.startsWith(`PUT ${facts}/`)) {
+    const swap = (f: Json) => (path.endsWith(`/${String(f.id)}`) ? { ...f, ...JSON.parse(body!) } : f);
+    db.book = { ...db.book, facts: (db.book.facts as Json[]).map(swap) };
+    return json(db.book);
+  }
+  if (key === `DELETE ${facts}/f2`) {
+    const [f1] = db.book.facts as Json[];
+    db.book = { ...db.book, facts: [{ ...f1, supersededBy: null }] };
+    return json(db.book);
+  }
+  if (key === `POST ${facts}/read`) {
+    db.book = { ...db.book, pending: Math.max(0, Number(db.book.pending) - 16) };
+    return json(db.book);
   }
   if (key === "GET /api/settings") return json(db.settings);
   if (key === "POST /api/settings/test-provider") {
@@ -492,5 +530,60 @@ describe("settings", () => {
     await user.clear(model);
     await user.type(model, "qwen/qwen9");
     expect(screen.getByText(/нет такой модели/)).toBeInTheDocument();
+  });
+});
+
+describe("book of facts", () => {
+  it("shows what is true and who knows it, and strikes a fact out", async () => {
+    renderApp("/worlds/w1/facts");
+    const user = userEvent.setup();
+    expect(await screen.findByText("Ильза в крипте")).toBeInTheDocument();
+    expect(screen.getByText(/знают: Ильза · из строки «Ильза спускается.»/)).toBeInTheDocument();
+    expect(screen.queryByText("Ильза в саду")).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText("Показать прежние (1)"));
+    expect(screen.getByText("Ильза в саду")).toBeInTheDocument();
+    expect(screen.getByText(/заменён: Ильза в крипте/)).toBeInTheDocument();
+
+    const row = screen.getByText("Ильза в крипте").closest("li")!;
+    await user.click(within(row).getByRole("button", { name: "Вычеркнуть" }));
+    await user.click(within(row).getByRole("button", { name: "Точно вычеркнуть" }));
+    await waitFor(() => expect(screen.queryByText("Ильза в крипте")).not.toBeInTheDocument());
+    expect(screen.getByText("Ильза в саду")).toBeInTheDocument();
+  });
+
+  it("writes a new fact and pins an old one", async () => {
+    renderApp("/worlds/w1/facts");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Записать факт" }));
+    await user.type(screen.getByLabelText("Факт одной фразой"), "Аббат мёртв");
+    await user.selectOptions(screen.getByLabelText("Вид"), "status");
+    await user.type(screen.getByLabelText("Кто или что"), "Аббат");
+    await user.selectOptions(screen.getByLabelText("Жив или мёртв"), "dead");
+    await user.click(screen.getByLabelText("Ильза"));
+    await user.click(screen.getByRole("button", { name: "Сохранить" }));
+    expect(await screen.findByText("Аббат мёртв")).toBeInTheDocument();
+    const added = (db.book.facts as Json[]).at(-1)!;
+    // The hero knows by default; Ильза was ticked.
+    expect(added).toMatchObject({ kind: "status", subject: "Аббат", state: "dead", pinned: true, knownBy: ["e1", "e2"] });
+
+    const row = screen.getByText("Ильза в крипте").closest("li")!;
+    await user.click(within(row).getByRole("button", { name: "Закрепить" }));
+    expect(await within(row).findByRole("button", { name: "Открепить" })).toBeInTheDocument();
+  });
+
+  it("catches up on an old chronicle batch by batch", async () => {
+    db.book.pending = 40;
+    renderApp("/worlds/w1/facts");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Прочитать летопись" }));
+    await waitFor(() => expect(screen.queryByText(/Не прочитано строк/)).not.toBeInTheDocument());
+    expect(db.book.pending).toBe(0);
+  });
+
+  it("tells in the game when facts could not be written", async () => {
+    db.campaign.memoryError = "модель вернула не JSON";
+    renderApp("/worlds/w1/play");
+    expect(await screen.findByText(/факты из него ещё не записаны \(модель вернула не JSON\)/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Книга фактов" })).toHaveAttribute("href", "/worlds/w1/facts");
   });
 });

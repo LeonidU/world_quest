@@ -17,7 +17,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.api.deps import CurrentUser, DbSession
 from app.config import get_settings
 from app.db import SessionLocal
-from app.game import llm_settings
+from app.game import llm_settings, memory
 from app.game.engine import TurnInput, generate_card, run_turn
 from app.game.god import AutoInput, npc_history_text, run_auto
 from app.llm.adapter import LLMError
@@ -188,11 +188,14 @@ async def _messages(db: AsyncSession, campaign_id: uuid.UUID) -> list[Message]:
 
 
 async def _campaign_out(db: AsyncSession, c: Campaign) -> CampaignOut:
+    # Written by the memory in its own session, so not taken from the loaded campaign.
+    error = await db.scalar(select(Campaign.memory_error).where(Campaign.id == c.id))
     return CampaignOut(
         world_id=c.world_id,
         messages=[MessageOut.model_validate(m) for m in await _messages(db, c.id)],
         companions=[Character.model_validate(x) for x in c.state.get("companions", [])],
         encountered=[Character.model_validate(x) for x in c.state.get("encountered", [])],
+        memory_error=error,
     )
 
 
@@ -303,7 +306,8 @@ async def edit_message(
     """Corrects a player's line in the chronicle.
 
     Only the text changes: the answers written after it stay as they are, and the models
-    see the corrected line from the next turn on. To get a new answer to the last line,
+    see the corrected line from the next turn on; what the book of facts took from it is
+    dropped and read again. To get a new answer to the last line,
     edit it and then call /regenerate, which reads the line from the chronicle.
     """
     c = await _campaign(db, await _own_world(db, user.id, world_id))
@@ -318,6 +322,7 @@ async def edit_message(
     if text != m.text:
         m.text = text
         m.meta = {**(m.meta or {}), "edited": True}
+        await memory.forget_line(db, m)
     await db.commit()
     return await _campaign_out(db, c)
 
@@ -334,7 +339,8 @@ async def delete_message(
     """Deletes a player's line and everything written after it, the chronicle rolls back.
 
     What those messages brought into the playthrough goes with them: characters whose
-    cards were made there, party joins and departures, the encounter counters.
+    cards were made there, party joins and departures, the encounter counters, and the
+    facts read from them, while the facts those had replaced become true again.
     Card edits made by hand are kept, since they are not part of the chronicle.
     """
     w = await _own_world(db, user.id, world_id)
@@ -349,6 +355,7 @@ async def delete_message(
     kept = [x for x in msgs if x.seq < m.seq]
     c.state = rollback_state(c.state, gone, kept, m.seq, god=w.god_mode)
     flag_modified(c, "state")
+    await memory.forget_from(db, c.id, m.seq)
     await db.execute(delete(Message).where(Message.campaign_id == c.id, Message.seq >= m.seq))
     await db.commit()
     return await _campaign_out(db, c)
@@ -552,6 +559,8 @@ def _stream(user_id: uuid.UUID, world_id: uuid.UUID, action: str | None) -> Stre
                     action=turn_action,
                     turn=turn,
                     last_spawn_turn=last_spawn,
+                    # An answer being rewritten must not remember its former self.
+                    memory=memory.Memory(c.id, before_seq=replaced[0].seq if replaced else None),
                 )
 
                 def llms(role: Any) -> Any:
@@ -571,6 +580,7 @@ def _stream(user_id: uuid.UUID, world_id: uuid.UUID, action: str | None) -> Stre
                 seq = await _next_seq(db, c.id)
                 if replaced:
                     seq = replaced[0].seq
+                    await memory.forget_from(db, c.id, seq)
                     for old in replaced:
                         await db.delete(old)
                     await db.flush()
@@ -608,6 +618,11 @@ def _stream(user_id: uuid.UUID, world_id: uuid.UUID, action: str | None) -> Stre
                 }
                 flag_modified(c, "state")
                 await db.commit()
+
+                # The answer is saved; now its facts go into the book.
+                if get_settings().facts:
+                    yield _sse("status", {"text": "Летописец записывает факты…"})
+                    await memory.Memory(c.id, lambda: llms("fact_keeper")).remember()
                 out = await _campaign_out(db, c)
                 yield _sse("done", out.model_dump(mode="json", by_alias=True))
         except HTTPException as exc:
@@ -692,6 +707,11 @@ async def _auto_events(
                 yield _sse("line", note)
             msgs = await _messages(db, c.id)
             state = c.state
+
+            def llms(role: Any) -> Any:
+                return llm_settings.llm_for(us, role)
+
+            book = memory.Memory(c.id, lambda: llms("fact_keeper"))
             inp = AutoInput(
                 world=_world_dict(world),
                 companions=state.get("companions", []),
@@ -700,10 +720,8 @@ async def _auto_events(
                 limit=data.limit or world.god_reply_limit,
                 rounds=int(state.get("godRounds", 0)),
                 last_spawn_round=int(state.get("lastSpawnTurn", 0)),
+                memory=book,
             )
-
-            def llms(role: Any) -> Any:
-                return llm_settings.llm_for(us, role)
 
             seq = await _next_seq(db, c.id)
             async for ev in run_auto(inp, llms, random.Random()):  # noqa: S311
@@ -740,6 +758,9 @@ async def _auto_events(
                     yield _sse("line", out)
                 else:
                     yield _sse(ev.kind, ev.data)
+            if get_settings().facts:
+                yield _sse("status", {"text": "Летописец записывает факты…"})
+                await book.remember()
             out_c = await _campaign_out(db, c)
             yield _sse("done", out_c.model_dump(mode="json", by_alias=True))
     except HTTPException as exc:

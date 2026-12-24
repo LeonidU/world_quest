@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from "react-router";
 import { GuestOnly, RequireAuth } from "./auth/RequireAuth";
+import { FactsPage } from "./pages/FactsPage";
 import { GamePage } from "./pages/GamePage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
@@ -17,6 +18,7 @@ export function App() {
       <Route path="/worlds/new" element={<RequireAuth><WorldCreatePage /></RequireAuth>} />
       <Route path="/worlds/:worldId/edit" element={<RequireAuth><WorldEditPage /></RequireAuth>} />
       <Route path="/worlds/:worldId/play" element={<RequireAuth><GamePage /></RequireAuth>} />
+      <Route path="/worlds/:worldId/facts" element={<RequireAuth><FactsPage /></RequireAuth>} />
       <Route path="/settings" element={<RequireAuth><SettingsPage /></RequireAuth>} />
       <Route path="/styleguide" element={<StyleguidePage />} />
       <Route path="*" element={<Navigate to="/" replace />} />

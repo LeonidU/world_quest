@@ -31,6 +31,9 @@ class GodLLM:
     async def complete_json(
         self, system: str, messages: list[ChatMessage], **_: Any
     ) -> dict[str, Any]:
+        if self.role == "fact_keeper":
+            self.box["keeper_calls"].append(messages[-1].content)
+            return {"facts": self.box.get("facts", [])}
         self.box["calls"].append((self.role, system, messages[-1].content))
         if self.role == "director" and self.box.get("lines"):
             return {"scene": "s", "lines": self.box["lines"], "new_npcs": []}
@@ -58,7 +61,7 @@ class GodLLM:
 
 @pytest.fixture
 def god_llm(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    box: dict[str, Any] = {"calls": [], "spawn": False}
+    box: dict[str, Any] = {"calls": [], "spawn": False, "keeper_calls": []}
     monkeypatch.setattr(llm_settings, "llm_for", lambda us, role: GodLLM(role, box))
     return box
 
@@ -198,3 +201,29 @@ async def test_delete_will_of_gods_rolls_back(client: AsyncClient, god_llm: dict
         assert c is not None
         assert c.state["godRounds"] == 1
         assert c.state["lastSpawnTurn"] <= 1
+
+
+async def test_facts_are_read_during_a_long_scene(
+    client: AsyncClient, god_llm: dict[str, Any]
+) -> None:
+    wid = await _world(client)
+    god_llm["facts"] = [
+        {
+            "line": 3,  # the narrator's: a speaker knows what they say
+            "kind": "possession",
+            "subject": "Кодекс",
+            "object": "Амвросий",
+            "text": "Кодекс спрятан у Амвросия",
+            "known_by": ["Брат Амвросий"],
+        }
+    ]
+    r = await client.post(f"/api/worlds/{wid}/campaign/auto", json={"limit": 9})
+    assert sse(r.text)[-1][0] == "done"
+    # Once on the way (after 6 lines), once for the rest.
+    assert len(god_llm["keeper_calls"]) == 2
+    voices = [(s, u) for role, s, u in god_llm["calls"] if role == "npc_voice"]
+    told = [s for s, u in voices if "Кодекс спрятан у Амвросия" in u]
+    assert told and all("по имени Брат Амвросий" in s for s in told)  # Мартин does not know
+    # The director sees the whole truth and who knows it.
+    directors = [u for role, _, u in god_llm["calls"] if role == "director"]
+    assert "Кодекс спрятан у Амвросия (знают: Брат Амвросий)" in directors[-1]

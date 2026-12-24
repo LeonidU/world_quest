@@ -268,7 +268,8 @@ export interface paths {
          * @description Corrects a player's line in the chronicle.
          *
          *     Only the text changes: the answers written after it stay as they are, and the models
-         *     see the corrected line from the next turn on. To get a new answer to the last line,
+         *     see the corrected line from the next turn on; what the book of facts took from it is
+         *     dropped and read again. To get a new answer to the last line,
          *     edit it and then call /regenerate, which reads the line from the chronicle.
          */
         put: operations["edit_message"];
@@ -278,7 +279,8 @@ export interface paths {
          * @description Deletes a player's line and everything written after it, the chronicle rolls back.
          *
          *     What those messages brought into the playthrough goes with them: characters whose
-         *     cards were made there, party joins and departures, the encounter counters.
+         *     cards were made there, party joins and departures, the encounter counters, and the
+         *     facts read from them, while the facts those had replaced become true again.
          *     Card edits made by hand are kept, since they are not part of the chronicle.
          */
         delete: operations["delete_message"];
@@ -373,6 +375,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/worlds/{world_id}/campaign/facts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Facts */
+        get: operations["get_facts"];
+        put?: never;
+        /**
+         * Add Fact
+         * @description Writes a fact by hand. It is true from now on and stays when lines are deleted.
+         */
+        post: operations["add_fact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/worlds/{world_id}/campaign/facts/{fact_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Edit Fact
+         * @description Corrects a fact. One read from a line still goes away together with that line.
+         */
+        put: operations["edit_fact"];
+        post?: never;
+        /**
+         * Delete Fact
+         * @description Strikes a fact out. What it had replaced becomes true again.
+         */
+        delete: operations["delete_fact"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/worlds/{world_id}/campaign/facts/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read Chronicle
+         * @description Reads the oldest unread lines into the book, one batch per call: for playthroughs
+         *     that began before the book existed, and for lines whose reading failed.
+         */
+        post: operations["read_chronicle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -403,6 +471,8 @@ export interface components {
             companions: components["schemas"]["Character"][];
             /** Encountered */
             encountered: components["schemas"]["Character"][];
+            /** Memoryerror */
+            memoryError?: string | null;
         };
         /** Character */
         Character: {
@@ -452,6 +522,95 @@ export interface components {
              * @default
              */
             baseUrl: string;
+        };
+        /** FactBook */
+        FactBook: {
+            /** Facts */
+            facts: components["schemas"]["FactOut"][];
+            /** Characters */
+            characters: components["schemas"]["FactCharacter"][];
+            /** Names */
+            names: string[];
+            /** Pending */
+            pending: number;
+            /** Error */
+            error?: string | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+        };
+        /** FactCharacter */
+        FactCharacter: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** FactIn */
+        FactIn: {
+            /**
+             * Kind
+             * @default event
+             * @enum {string}
+             */
+            kind: "status" | "location" | "possession" | "relation" | "promise" | "event";
+            /** Subject */
+            subject: string;
+            /**
+             * Object
+             * @default
+             */
+            object: string;
+            /** State */
+            state?: ("alive" | "dead") | null;
+            /** Text */
+            text: string;
+            /**
+             * Pinned
+             * @default false
+             */
+            pinned: boolean;
+            /** Knownby */
+            knownBy?: string[];
+        };
+        /** FactOut */
+        FactOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "status" | "location" | "possession" | "relation" | "promise" | "event";
+            /** Subject */
+            subject: string;
+            /**
+             * Object
+             * @default
+             */
+            object: string;
+            /** State */
+            state?: ("alive" | "dead") | null;
+            /** Text */
+            text: string;
+            /** Pinned */
+            pinned: boolean;
+            /** Manual */
+            manual: boolean;
+            /** Knownby */
+            knownBy: string[];
+            /** Source */
+            source?: string | null;
+            /** Supersededby */
+            supersededBy?: string | null;
         };
         /** GenerateCharacterRequest */
         GenerateCharacterRequest: {
@@ -1482,6 +1641,171 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Character"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_facts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                world_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FactBook"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_fact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                world_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FactIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FactBook"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_fact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                world_id: string;
+                fact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FactIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FactBook"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_fact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                world_id: string;
+                fact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FactBook"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_chronicle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                world_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FactBook"];
                 };
             };
             /** @description Validation Error */

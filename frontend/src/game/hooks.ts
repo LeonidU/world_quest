@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as server from "./api";
-import type { Campaign, Character, SettingsInput, WorldDraft } from "./types";
+import type { Campaign, Character, FactBook, FactInput, SettingsInput, WorldDraft } from "./types";
 
 const keys = {
   worlds: ["worlds"] as const,
   world: (id: string) => ["worlds", id] as const,
   campaign: (id: string) => ["campaign", id] as const,
+  facts: (id: string) => ["facts", id] as const,
   settings: ["settings"] as const,
 };
 
@@ -90,6 +91,58 @@ export function useDeleteMessage(worldId: string) {
 
 export function useDeleteCharacter(worldId: string) {
   return useCampaignMutation(worldId, (id: string) => server.deleteCharacter(worldId, id));
+}
+
+/** The book of facts; the game changes it, so it is asked for anew every time it is opened. */
+export const useFacts = (worldId: string) =>
+  useQuery({
+    queryKey: keys.facts(worldId),
+    queryFn: () => server.getFacts(worldId),
+    retry: false,
+    staleTime: 0,
+    refetchOnMount: "always",
+  });
+
+function useFactMutation<A>(worldId: string, fn: (arg: A) => Promise<FactBook>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (book) => qc.setQueryData(keys.facts(worldId), book),
+  });
+}
+
+export const useSaveFact = (worldId: string) =>
+  useFactMutation(worldId, ({ id, fact }: { id: string | null; fact: FactInput }) =>
+    server.saveFact(worldId, id, fact),
+  );
+
+export const useDeleteFact = (worldId: string) =>
+  useFactMutation(worldId, (id: string) => server.deleteFact(worldId, id));
+
+/** Catches up on lines not read yet, batch by batch, until none are left or `stop` is called. */
+export function useReadChronicle(worldId: string) {
+  const qc = useQueryClient();
+  const stopped = useRef(false);
+  const m = useMutation({
+    mutationFn: async () => {
+      stopped.current = false;
+      let left = Infinity;
+      while (!stopped.current) {
+        const book = await server.readChronicle(worldId);
+        qc.setQueryData(keys.facts(worldId), book);
+        // No progress means the chronicle is being changed elsewhere: do not spin.
+        if (book.pending === 0 || book.pending >= left) break;
+        left = book.pending;
+      }
+    },
+    onSettled: () => void qc.invalidateQueries({ queryKey: keys.campaign(worldId) }),
+  });
+  const stop = useCallback(() => {
+    stopped.current = true;
+  }, []);
+  // Leaving the page ends the reading after the current batch.
+  useEffect(() => stop, [stop]);
+  return { start: () => m.mutate(), stop, busy: m.isPending, error: m.error?.message ?? null };
 }
 
 /** Live state of a turn while the server streams it. */
